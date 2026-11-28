@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/kolapsis/palier/internal/ai"
+	"github.com/kolapsis/palier/internal/compose"
 	"github.com/kolapsis/palier/internal/config"
 	"github.com/kolapsis/palier/internal/docker"
 	"github.com/kolapsis/palier/internal/inventory"
@@ -676,6 +677,21 @@ const (
 )
 
 // notRetried keeps the automatic loop from applying again on a stack whose last run did not pass.
+// automatic reports whether Palier applies p to st on its own, and why not.
+func (a *app) automatic(ctx context.Context, st *inventory.Stack, p *plan.Plan) (bool, string) {
+	ok, why := plan.Automatic(p, a.cfg.Auto)
+	if until := a.postponed(ctx, st.Name); ok && time.Now().Before(until) {
+		ok, why = false, "postponed until "+until.Format("2006-01-02")
+	}
+	if ok && len(st.Services) > 0 && !slices.ContainsFunc(st.Services, func(s *inventory.Service) bool { return s.State == "running" }) {
+		ok, why = false, "the stack is stopped"
+	}
+	if ok {
+		ok, why = a.notRetried(ctx, st.Name)
+	}
+	return ok, why
+}
+
 func (a *app) notRetried(ctx context.Context, stack string) (bool, string) {
 	rows, err := a.db.QueryContext(ctx, `SELECT id, status, finished FROM runs WHERE stack = ? AND dry_run = 0 ORDER BY id DESC LIMIT ?`, stack, strikes)
 	if err != nil {
@@ -888,13 +904,7 @@ func serve() error {
 				if rec == nil {
 					continue
 				}
-				ok, why := plan.Automatic(rec.Plan, a.cfg.Auto)
-				if until := a.postponed(ctx, st.Name); ok && time.Now().Before(until) {
-					ok, why = false, "postponed until "+until.Format("2006-01-02")
-				}
-				if ok {
-					ok, why = a.notRetried(ctx, st.Name)
-				}
+				ok, why := a.automatic(ctx, st, rec.Plan)
 				if !ok {
 					slog.Info("automatic apply skipped", "stack", st.Name, "auto", a.cfg.Auto, "reason", why)
 					continue
@@ -957,16 +967,38 @@ func serve() error {
 			ask(stack)
 			return nil
 		},
+		Control: func(stack, author, action, service string) error {
+			slog.Info("control", "stack", stack, "author", author, "action", action, "service", service)
+			i := slices.IndexFunc(current().Stacks, func(st *inventory.Stack) bool { return st.Name == stack && !st.Observed })
+			if i < 0 {
+				return fmt.Errorf("no Compose stack %q", stack)
+			}
+			st := current().Stacks[i]
+			args := []string{action}
+			if service != "" {
+				if !slices.ContainsFunc(st.Services, func(s *inventory.Service) bool { return s.Name == service }) {
+					return fmt.Errorf("no service %q in stack %s", service, stack)
+				}
+				args = append(args, service)
+			}
+			var busy bool
+			if err := a.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE stack = ? AND status = ?)`, stack, run.Running).Scan(&busy); err != nil {
+				return err
+			}
+			if busy {
+				return run.ErrBusy
+			}
+			_, err := compose.Run(ctx, a.cfg.DockerHost, run.ProjectOf(st), args...)
+			ask(stack)
+			return err
+		},
 		Postponed: func(stack string) time.Time { return a.postponed(ctx, stack) },
 		Automatic: func(stack string, p *plan.Plan) (bool, string) {
-			ok, why := plan.Automatic(p, a.cfg.Auto)
-			if until := a.postponed(ctx, stack); ok && time.Now().Before(until) {
-				ok, why = false, "postponed until "+until.Format("2006-01-02")
+			st := &inventory.Stack{Name: stack}
+			if i := slices.IndexFunc(current().Stacks, func(s *inventory.Stack) bool { return s.Name == stack }); i >= 0 {
+				st = current().Stacks[i]
 			}
-			if ok {
-				ok, why = a.notRetried(ctx, stack)
-			}
-			return ok, why
+			return a.automatic(ctx, st, p)
 		},
 		Run:     func(id int64) (*run.View, error) { return run.Load(ctx, a.db, id) },
 		Runs:    func(stack string) ([]run.View, error) { return run.List(ctx, a.db, stack, 20) },

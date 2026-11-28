@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -86,6 +87,7 @@ type Deps struct {
 	Apply     func(stack, author string, dryRun bool) (int64, error)
 	Decide    func(stack, author, kind, service, version, until string) error
 	Forget    func(stack, author, service, version string) error
+	Control   func(stack, author, action, service string) error
 	Postponed func(stack string) time.Time
 	Automatic func(stack string, p *plan.Plan) (bool, string)
 	Run       func(id int64) (*run.View, error)
@@ -448,6 +450,7 @@ func New(deps Deps) http.Handler {
 		"firstLine":  func(v string) string { s, _, _ := strings.Cut(v, "\n"); return s },
 		"span":       span,
 		"base":       path.Base,
+		"portURL":    inventory.PortURL,
 		"capital":    func(v string) string { return strings.ToUpper(v[:min(1, len(v))]) + v[min(1, len(v)):] },
 		"size":       Size,
 		"worstFirst": WorstFirst,
@@ -483,6 +486,11 @@ func New(deps Deps) http.Handler {
 	s.mux.HandleFunc("POST /stacks/{name}/forget", func(w http.ResponseWriter, r *http.Request) {
 		back(w, r, s.forget(s.who(r), r.PathValue("name"), r.FormValue("service"), r.FormValue("version")))
 	})
+	for _, action := range []string{"start", "stop", "restart"} {
+		s.mux.HandleFunc("POST /stacks/{name}/"+action, func(w http.ResponseWriter, r *http.Request) {
+			back(w, r, s.deps.Control(r.PathValue("name"), s.who(r), action, r.FormValue("service")))
+		})
+	}
 	s.mux.HandleFunc("GET /runs/{id}", s.run)
 	s.mux.HandleFunc("GET /history", s.history)
 	s.mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) {
@@ -675,6 +683,10 @@ func (s *server) stack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := s.view(st, at)
+	v.Host = strings.Trim(r.Host, "[]")
+	if h, _, err := net.SplitHostPort(r.Host); err == nil {
+		v.Host = h
+	}
 	if e := r.URL.Query().Get("error"); e != "" {
 		v.Error = e
 	}
@@ -700,6 +712,7 @@ type StackView struct {
 	Backups   []run.Archive      `json:"backups"`
 	Error     string             `json:"error,omitempty"`
 	Now       string             `json:"now,omitempty"`
+	Host      string             `json:"-"`
 }
 
 func (s *server) view(st *inventory.Stack, at time.Time) StackView {

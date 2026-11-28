@@ -180,6 +180,15 @@ type Container struct {
 	State   string
 	Labels  map[string]string
 	Mounts  []struct{ Type, Name string }
+	Ports   []Port
+}
+
+// Port is a port of a container, published on the host when PublicPort is set.
+type Port struct {
+	IP          string
+	PrivatePort int
+	PublicPort  int
+	Type        string
 }
 
 // ContainerDetail is the part of a container inspection Palier reads.

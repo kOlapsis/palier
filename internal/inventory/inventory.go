@@ -80,6 +80,8 @@ type Service struct {
 	DetectionError  string           `json:"detection_error,omitempty"`
 	ImageID         string           `json:"image_id"`
 	Source          string           `json:"source,omitempty"`
+	URLs            []string         `json:"urls,omitempty"`
+	Ports           []int            `json:"ports,omitempty"`
 	BackupHook      string           `json:"backup_hook,omitempty"`
 	Backup          string           `json:"backup,omitempty"`
 	BackupTo        string           `json:"backup_to,omitempty"`
@@ -250,6 +252,7 @@ func inspect(ctx context.Context, dc *docker.Client, c docker.Container) (*Servi
 	svc.BuiltLocally = imgErr == nil && len(img.RepoDigests) == 0
 	svc.labelVersion = img.Config.Labels["org.opencontainers.image.version"]
 	svc.Source = img.Config.Labels["org.opencontainers.image.source"]
+	svc.URLs, svc.Ports = addresses(c.Labels, d.Config.Env, c.Ports)
 	svc.BackupHook = c.Labels["palier.hook.backup"]
 	svc.Backup = c.Labels["palier.backup"]
 	svc.BackupTo = strings.TrimSpace(c.Labels["palier.backup.to"])
