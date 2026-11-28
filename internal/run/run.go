@@ -975,18 +975,19 @@ func (e *Engine) dryRun(ctx context.Context, id int64, st *inventory.Stack, p *p
 
 // View is a run as the interface and the command line show it.
 type View struct {
-	ID        int64         `json:"id"`
-	Stack     string        `json:"stack"`
-	Status    string        `json:"status"`
-	DryRun    bool          `json:"dry_run"`
-	Author    string        `json:"author"`
-	Error     string        `json:"error,omitempty"`
-	Started   string        `json:"started"`
-	Finished  string        `json:"finished,omitempty"`
-	Steps     []string      `json:"steps,omitempty"`
-	Changes   []plan.Change `json:"changes,omitempty"`
-	StepsDone int           `json:"steps_done"`
-	Events    []Event       `json:"events,omitempty"`
+	ID             int64         `json:"id"`
+	Stack          string        `json:"stack"`
+	Status         string        `json:"status"`
+	DryRun         bool          `json:"dry_run"`
+	Author         string        `json:"author"`
+	Error          string        `json:"error,omitempty"`
+	Started        string        `json:"started"`
+	Finished       string        `json:"finished,omitempty"`
+	Steps          []string      `json:"steps,omitempty"`
+	Changes        []plan.Change `json:"changes,omitempty"`
+	StepsDone      int           `json:"steps_done"`
+	ChangesApplied int           `json:"changes_applied"`
+	Events         []Event       `json:"events,omitempty"`
 }
 
 const viewColumns = `id, stack, status, dry_run, author, error, started, finished, plan,
@@ -1007,6 +1008,9 @@ func scanView(row interface{ Scan(...any) error }) (View, error) {
 	}
 	if v.Status == Done {
 		v.StepsDone = len(v.Steps)
+	}
+	for _, s := range p.Steps[:min(v.StepsDone, len(p.Steps))] {
+		v.ChangesApplied += len(s.Changes)
 	}
 	return v, nil
 }
@@ -1041,8 +1045,16 @@ func Load(ctx context.Context, db *sql.DB, id int64) (*View, error) {
 
 // List returns the latest runs, of one stack when stack is not empty, newest first.
 func List(ctx context.Context, db *sql.DB, stack string, limit int) ([]View, error) {
-	rows, err := db.QueryContext(ctx, `SELECT `+viewColumns+` FROM runs
-		WHERE ? = '' OR stack = ? ORDER BY id DESC LIMIT ?`, stack, stack, limit)
+	return views(ctx, db, `SELECT `+viewColumns+` FROM runs WHERE ? = '' OR stack = ? ORDER BY id DESC LIMIT ?`, stack, stack, limit)
+}
+
+// Between returns the runs started from from to before to, newest first.
+func Between(ctx context.Context, db *sql.DB, from, to time.Time) ([]View, error) {
+	return views(ctx, db, `SELECT `+viewColumns+` FROM runs WHERE started >= ? AND started < ? ORDER BY id DESC`, from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
+}
+
+func views(ctx context.Context, db *sql.DB, query string, args ...any) ([]View, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

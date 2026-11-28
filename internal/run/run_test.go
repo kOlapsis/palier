@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kolapsis/palier/internal/inventory"
 	"github.com/kolapsis/palier/internal/store"
@@ -191,5 +192,31 @@ func TestLastBackups(t *testing.T) {
 	want := []string{"app volumes 4 ", "db dump 3 ", "db dump 4 refused", "db volumes 2 "}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestBetween(t *testing.T) {
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	body := `{"steps":[{"changes":[{"service":"app","from":"1","to":"2"}]},{"changes":[{"service":"db","from":"15","to":"16"}]}]}`
+	for i, started := range []string{"2026-10-31T23:59:59Z", "2026-11-01T00:00:00Z", "2026-11-30T23:59:59Z", "2026-12-01T00:00:00Z"} {
+		if _, err := db.Exec(`INSERT INTO runs (id, stack, status, dry_run, author, plan, checkpoint, started) VALUES (?, 's', ?, 0, 'auto', ?, '{"step":1}', ?)`, i+1, RolledBack, body, started); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO backups (stack, service, kind, ok, body) VALUES ('s', 'db', 'dump', 1, ?)`, fmt.Sprintf(`{"service":"db","kind":"dump","run":%d}`, i+1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	from, to := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	runs, err := Between(context.Background(), db, from, to)
+	if err != nil || len(runs) != 2 || runs[0].ID != 3 || runs[1].ID != 2 || runs[0].ChangesApplied != 1 {
+		t.Fatalf("runs %+v, %v", runs, err)
+	}
+	archives, err := BackupsBetween(context.Background(), db, from, to)
+	if err != nil || len(archives) != 2 || archives[0].Run != 2 || archives[1].Run != 3 {
+		t.Fatalf("archives %+v, %v", archives, err)
 	}
 }

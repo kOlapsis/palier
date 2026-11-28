@@ -131,6 +131,29 @@ func LastBackups(ctx context.Context, db *sql.DB, stack string) ([]Archive, erro
 	return out, rows.Err()
 }
 
+// BackupsBetween returns the backups made before the runs started from from to before to.
+func BackupsBetween(ctx context.Context, db *sql.DB, from, to time.Time) ([]Archive, error) {
+	rows, err := db.QueryContext(ctx, `SELECT body FROM backups WHERE json_extract(body, '$.run') IN (SELECT id FROM runs WHERE started >= ? AND started < ?) ORDER BY id`,
+		from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Archive
+	for rows.Next() {
+		var body string
+		var a Archive
+		if err := rows.Scan(&body); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(body), &a); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 // remotePath joins parts under the rclone destination root.
 func remotePath(root string, parts ...string) string {
 	if !strings.HasSuffix(root, ":") {

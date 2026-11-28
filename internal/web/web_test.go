@@ -63,8 +63,12 @@ func TestPagesRender(t *testing.T) {
 		Run: func(int64) (*run.View, error) {
 			return &run.View{ID: 1, Stack: "whoami", Status: "running", Steps: []string{"gitlab 16.1.6 to 16.3.9", "gitlab 16.3.9 to 16.7.10"}, StepsDone: 1, Events: []run.Event{{Message: "step 1"}}}, nil
 		},
+		History: func(time.Time, time.Time) ([]run.View, []run.Archive, error) {
+			return []run.View{{ID: 2, Stack: "whoami", Status: "rolled_back", Author: "auto", Started: time.Now().UTC().Format(time.RFC3339), Steps: []string{"a", "b"}, StepsDone: 1, ChangesApplied: 1,
+				Changes: []plan.Change{{Service: "whoami", From: "v1.10.1", To: "v1.11.0"}, {Service: "whoami", From: "v1.11.0", To: "v1.12.0"}}}}, []run.Archive{{Run: 2, Service: "db", Kind: "dump", Size: 2048}}, nil
+		},
 	})
-	for path, want := range map[string]string{"/runs/1?progress": `<li class="done" style="--i:1"></li><li class="current" style="--i:2"></li>`, "/": "rolled back", "/stacks/whoami": "rename_env SERVER_PORT → IMMICH_PORT", "/runs/1": "step 1", "/settings": "PALIER_AUTO"} {
+	for path, want := range map[string]string{"/history": `v1.11.0</span> <span class="faint">→</span> <span class="not">v1.12.0</span>`, "/history?range=week": "dump of db, 2.0 KiB", "/runs/1?progress": `<li class="done" style="--i:1"></li><li class="current" style="--i:2"></li>`, "/": "rolled back", "/stacks/whoami": "rename_env SERVER_PORT → IMMICH_PORT", "/runs/1": "step 1", "/settings": "PALIER_AUTO"} {
 		r := httptest.NewRequest("GET", path, nil)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)

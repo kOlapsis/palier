@@ -91,6 +91,7 @@ type Deps struct {
 	Run       func(id int64) (*run.View, error)
 	Runs      func(stack string) ([]run.View, error)
 	Backups   func(stack string) ([]run.Archive, error)
+	History   func(from, to time.Time) ([]run.View, []run.Archive, error)
 	Rescan    func(stack string)
 	Scanning  func() bool
 	Analyzing func(stack string) bool
@@ -459,7 +460,7 @@ func New(deps Deps) http.Handler {
 			return t.Format("Jan 2, 2006 3:04:05 PM") + " UTC"
 		},
 	}
-	for _, p := range []string{"index.html", "stack.html", "run.html", "settings.html", "gate.html"} {
+	for _, p := range []string{"index.html", "stack.html", "run.html", "history.html", "settings.html", "gate.html"} {
 		section := ""
 		pageFuncs := maps.Clone(funcs)
 		pageFuncs["section"] = func() string { return section }
@@ -483,6 +484,7 @@ func New(deps Deps) http.Handler {
 		back(w, r, s.forget(s.who(r), r.PathValue("name"), r.FormValue("service"), r.FormValue("version")))
 	})
 	s.mux.HandleFunc("GET /runs/{id}", s.run)
+	s.mux.HandleFunc("GET /history", s.history)
 	s.mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusOK, "settings.html", struct {
 			config.Config

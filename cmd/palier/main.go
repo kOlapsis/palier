@@ -968,9 +968,17 @@ func serve() error {
 			}
 			return ok, why
 		},
-		Run:      func(id int64) (*run.View, error) { return run.Load(ctx, a.db, id) },
-		Runs:     func(stack string) ([]run.View, error) { return run.List(ctx, a.db, stack, 20) },
-		Backups:  func(stack string) ([]run.Archive, error) { return run.LastBackups(ctx, a.db, stack) },
+		Run:     func(id int64) (*run.View, error) { return run.Load(ctx, a.db, id) },
+		Runs:    func(stack string) ([]run.View, error) { return run.List(ctx, a.db, stack, 20) },
+		Backups: func(stack string) ([]run.Archive, error) { return run.LastBackups(ctx, a.db, stack) },
+		History: func(from, to time.Time) ([]run.View, []run.Archive, error) {
+			runs, err := run.Between(ctx, a.db, from, to)
+			if err != nil {
+				return nil, nil, err
+			}
+			archives, err := run.BackupsBetween(ctx, a.db, from, to)
+			return runs, archives, err
+		},
 		Scanning: scanning.Load,
 		Analyzing: func(stack string) bool {
 			_, ok := a.analyzing.Load(stack)

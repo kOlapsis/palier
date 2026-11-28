@@ -17,7 +17,7 @@
 {{block "page" .}}<div id="page" hx-ext="morph" hx-get="" hx-select="#page" hx-target="this" hx-swap="morph" hx-trigger="every {{block "poll" .}}{{if scanning}}3{{else}}30{{end}}{{end}}s">
 <header class="top">
 <a class="brand" href="/"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"><path d="M2 19h5v-5h5V9h5V4h3"/></svg>Palier</a>
-<nav aria-label="Main"><a href="/"{{if eq section "stacks"}} aria-current="page"{{end}}>Stacks</a><a href="/settings"{{if eq section "settings"}} aria-current="page"{{end}}>Settings</a></nav>
+<nav aria-label="Main"><a href="/"{{if eq section "stacks"}} aria-current="page"{{end}}>Stacks</a><a href="/history"{{if eq section "history"}} aria-current="page"{{end}}>History</a><a href="/settings"{{if eq section "settings"}} aria-current="page"{{end}}>Settings</a></nav>
 <div class="end">
 <span>{{if queued}}Scan queued{{else if scanning}}Scanning…{{else if (scanned).IsZero}}First scan in progress{{else}}Last scan {{since scanned}}{{end}}</span>
 <form method="post" action="/scan" hx-post="/scan" hx-replace-url="true"><button type="submit"{{if scanning}} disabled{{end}}>Scan now</button></form>
