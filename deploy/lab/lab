@@ -140,7 +140,7 @@ cmd_down() {
 
 # check <name> <url>: one line per service, and a failure remembered.
 check() {
-	if curl -fsS -o /dev/null --max-time 10 "$2" 2>/dev/null; then
+	if curl -kfsS -o /dev/null --max-time 10 "$2" 2>/dev/null; then
 		printf '%-15s up    %s\n' "$1" "$2"
 	else
 		printf '%-15s down  %s\n' "$1" "$2"
@@ -166,8 +166,9 @@ cmd_status() {
 		case $app in
 		gitlab) path=/-/readiness ;;
 		vaultwarden) path=/alive ;;
+		rowvoyage) check "$app" "https://$VM_ADDR:$(topo ports "$app")/" ; continue ;;
 		outline) path=/_health ;;
-		pgcoll | mariadb | mysql) continue ;;
+		pgcoll | mariadb | mysql | traefik) continue ;;
 		*) path=/ ;;
 		esac
 		check "$app" "$base:$(topo ports "$app")$path"

@@ -4,7 +4,7 @@ Testing Palier on a development machine mixes its containers with the machine's 
 
 - Palier, built from this working copy, with `deploy/compose.yaml` and the override `compose.lab.yaml`;
 - webhook-tester, which receives every webhook Palier sends;
-- stacks under `/apps`, all in old versions, listed on the `apps` line of `topology.yml`. The default set is small: nginx, whoami, and Outline with its PostgreSQL and Redis. The large set is GitLab CE and Immich, whose upgrades are hard, and Vaultwarden, whose upgrade must go through end to end.
+- stacks under `/apps`, all in old versions, listed on the `apps` line of `topology.yml`. The default set is light: whoami, and RowVoyage behind Traefik as in its production. A test adds what it needs on the `apps` line: nginx, Outline with its PostgreSQL and Redis, Vaultwarden, Uptime Kuma, the databases of `pgcoll`, `mariadb` and `mysql`, and the heavy ones, GitLab CE and Immich, whose upgrades are hard.
 
 Nothing runs on the Docker engine of the host, and nothing in it is created, changed or deleted: everything happens in the machine.
 
@@ -14,7 +14,7 @@ Nothing runs on the Docker engine of the host, and nothing in it is created, cha
 - `ansible-core` 2.15 or later, with the `community.libvirt` and `ansible.posix` collections (`requirements.yml`);
 - `rsync`, `curl` and `ssh`;
 - an SSH key pair: `LAB_SSH_KEY` points to the private key, its `.pub` must sit next to it. Without `LAB_SSH_KEY`, the script takes the first of `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa`. The key must be usable without a passphrase prompt (no passphrase, or loaded in an ssh agent);
-- 4 GiB of free memory with the small set, 10 GiB with the large set, and 60 GiB of disk under `/var/lib/libvirt/images`, the sizes set in `topology.yml`. To switch to the large set, set `apps: [gitlab, immich, vaultwarden]`, `vcpu: 4` and `memory_gb: 10` in `topology.yml`, then `down` and `up`.
+- 6 GiB of free memory with the default set, and 60 GiB of disk under `/var/lib/libvirt/images`, the sizes set in `topology.yml`. GitLab and Immich need `memory_gb: 14` and a disk of 150 GiB; set them in `topology.yml`, then `down` and `up`.
 
 The bench runs as the current user. Disks are libvirt storage volumes, so libvirtd creates their directories itself and `up` and `down` need no root.
 
@@ -55,7 +55,7 @@ Each plan is summed up on one line per step, followed by what Palier refused in 
 
 The engine of the machine pulls Docker Hub images through `mirror.gcr.io`, because the anonymous Docker Hub limit is shared with every machine behind the same public address.
 
-The first `up` takes a while: it downloads the Debian image, installs Docker, builds Palier and pulls the images of the stacks. With the large set it also pulls GitLab (about 1.3 GB) and Immich, and waits for GitLab to start, which alone takes several minutes.
+The first `up` takes a while: it downloads the Debian image, installs Docker, builds Palier and pulls the images of the stacks. With GitLab it also pulls about 1.3 GB and waits for GitLab to start, which alone takes several minutes.
 
 ## Files
 
@@ -116,13 +116,13 @@ nginx and whoami are single containers without data. Outline migrates its databa
 
 Two containers started with `docker run`, outside Compose, from GHCR images: stacks Palier only observes. `lab-observed` runs the moving tag `2.2`, whose version Palier reads from the digest; `lab-republished` runs the content of 2.2.7 under the tag 2.3.0, as if the registry had republished 2.3.0. The reasons are in `versions.yml`.
 
-### GitLab CE 16.1.6 (large set)
+### GitLab CE 16.1.6 (optional, heavy)
 
 The image carries the label `org.opencontainers.image.version=22.04`, inherited from its Ubuntu base, which contradicts the tag: the tag wins.
 
 GitLab forbids skipping its required upgrade stops ([upgrade paths](https://docs.gitlab.com/update/upgrade_paths/)): from 16.1, the path goes through 16.3.9, 16.7.10, 16.11.10, then the 17.x stops (17.3.7, 17.5.5, 17.8.7, 17.11.7) and the 18.x stops, with the background migrations finished after each stop. Palier's GitLab card carries them. The page also lists conditional stops: 16.1.8 (instances with NPM packages), 16.2.11 (large pipeline variables history) and 17.1.8.
 
-### Immich v1.105.1 (large set)
+### Immich v1.105.1 (optional, heavy)
 
 The last release before two sets of Compose breaking changes, from the official release notes:
 
@@ -131,6 +131,6 @@ The last release before two sets of Compose breaking changes, from the official 
 
 The stack runs the upstream `docker-compose.yml` of v1.105.1 with its `.env`. `ghcr.io/immich-app/immich-server` has more tags than the default page size of a tag list.
 
-### Vaultwarden 1.35.4 (large set)
+### Vaultwarden 1.35.4 (optional)
 
 One container on SQLite, a semver release every few weeks, a `HEALTHCHECK` in the image, and no Compose or configuration change between 1.35.4 and the latest 1.37.x in the [release notes](https://github.com/dani-garcia/vaultwarden/releases). The bench publishes it on 8222, runs it without a seed, and `lab status` calls `/alive`.

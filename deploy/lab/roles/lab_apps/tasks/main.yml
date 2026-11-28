@@ -34,6 +34,21 @@
   loop_control:
     label: "/apps/{{ item.0.name }}/{{ item.1.dest }}"
 
+- name: Log the engine in to the registries of lab.env
+  ansible.builtin.command: docker login {{ item.address }} --username {{ item.user }} --password-stdin
+  args:
+    stdin: "{{ item.password }}"
+  loop: "{{ palier_registries | selectattr('address') | selectattr('user') | selectattr('password') | rejectattr('address', 'equalto', 'https://index.docker.io/v1/') }}"
+  changed_when: false
+  no_log: true
+
+- name: Create the network Traefik shares with the stacks it serves
+  ansible.builtin.command: docker network create traefik
+  when: "'traefik' in topology.apps"
+  register: lab_traefik_network
+  changed_when: lab_traefik_network.rc == 0
+  failed_when: lab_traefik_network.rc != 0 and 'already exists' not in lab_traefik_network.stderr
+
 - name: Start the stacks
   ansible.builtin.command: docker compose up -d
   args:

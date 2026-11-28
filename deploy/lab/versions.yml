@@ -2,6 +2,24 @@
 # The versions the stacks start from, and what each one is meant to show in
 # Palier. `lab reset-apps` brings them back to these versions.
 
+traefik:
+  image: docker.io/library/traefik
+  tag: v3.6
+  why: >-
+    The reverse proxy in front of RowVoyage, on the shared traefik network,
+    as in its production. palier.auto=off keeps Palier from updating it in
+    the middle of a scenario.
+
+rowvoyage:
+  image: ghcr.io/kolapsis/rame
+  tag: 0.14.0
+  postgres_image: docker.io/library/postgres:17-alpine
+  why: >-
+    RowVoyage with its production Compose file: the app on the traefik
+    and internal networks, routed by Traefik labels, PostgreSQL on the
+    internal network only. Its upgrade to 0.15.0 by Palier left the app
+    running in docker ps while Traefik answered 404.
+
 nginx:
   image: docker.io/library/nginx
   tag: 1.27.0
