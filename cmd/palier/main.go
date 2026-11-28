@@ -318,6 +318,21 @@ func accept(available, maturing []inventory.Release, accepted func(tag string) b
 }
 
 // merge returns old with the stacks of names replaced by their fresh scan: a Compose stack that is gone leaves the list.
+// withStates returns a copy of st whose services take the state, health, restarts and addresses of live.
+func withStates(st, live *inventory.Stack) *inventory.Stack {
+	out := *st
+	out.Services = make([]*inventory.Service, len(st.Services))
+	for i, s := range st.Services {
+		c := *s
+		if j := slices.IndexFunc(live.Services, func(l *inventory.Service) bool { return l.Name == s.Name }); j >= 0 {
+			l := live.Services[j]
+			c.State, c.Health, c.Restarts, c.URLs, c.Ports = l.State, l.Health, l.Restarts, l.URLs, l.Ports
+		}
+		out.Services[i] = &c
+	}
+	return &out
+}
+
 func merge(old []*inventory.Stack, names []string, fresh []*inventory.Stack) []*inventory.Stack {
 	out := slices.Clone(fresh)
 	for _, st := range old {
@@ -989,6 +1004,13 @@ func serve() error {
 				return run.ErrBusy
 			}
 			_, err := compose.Run(ctx, a.cfg.DockerHost, run.ProjectOf(st), args...)
+			if live, scanErr := inventory.Scan(ctx, a.dc); scanErr == nil {
+				if i := slices.IndexFunc(live, func(l *inventory.Stack) bool { return l.Name == stack && !l.Observed }); i >= 0 {
+					mu.Lock()
+					snap.Stacks = merge(snap.Stacks, []string{stack}, []*inventory.Stack{withStates(st, live[i])})
+					mu.Unlock()
+				}
+			}
 			ask(stack)
 			return err
 		},
