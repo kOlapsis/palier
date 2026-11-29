@@ -320,6 +320,17 @@ services:
       palier.maturation: 168h
 ```
 
+### `palier.url`
+
+The address of this service, shown on the stack page instead of the one Palier finds itself. Without it, Palier reads the `Host()` rules of Traefik, the `caddy` label of caddy-docker-proxy and the `VIRTUAL_HOST` variable of nginx-proxy, and falls back to the ports the service publishes. Only an `http` or `https` URL is kept.
+
+```yaml
+services:
+  app:
+    labels:
+      palier.url: https://wiki.example.com
+```
+
 ### `palier.depends_on`
 
 Dependencies in addition to those of `depends_on`, separated by commas. Useful when an application depends on a service without the Compose file saying so.

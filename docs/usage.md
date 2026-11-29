@@ -28,7 +28,9 @@ A large version jump can take a long time. GitLab, with 13 required stops and th
 
 ## The stack page
 
-`palier show <stack>` (or the stack page of the web interface) shows each service with its role (application or dependency), its running version, its dependencies and the available versions. A version that is too recent appears as "maturing" until it reaches the age set by `PALIER_MATURATION` (72 hours by default), unless it fixes a vulnerability in the running version. Each known vulnerability of the running version is flagged under the service, with its severity and a link to the advisory. Under the services, the last [backup](configuration.md#backups) of each one.
+`palier show <stack>` (or the stack page of the web interface) shows each service with its role (application or dependency), its running version, its dependencies and the available versions. A version that is too recent appears as "maturing" until it reaches the age set by `PALIER_MATURATION` (72 hours by default), unless it fixes a vulnerability in the running version. Each known vulnerability of the running version is flagged under the service, with its severity and a link to the advisory. Under the services, the last [backup](configuration.md#backups) of each one. Each service also shows the address it is reached at: its [`palier.url`](configuration.md#palierurl) label, its Traefik, Caddy or nginx-proxy settings, or the ports it publishes.
+
+The stack page starts, stops and restarts the whole stack or one service, with `docker compose`. These buttons are hidden while a run is in progress, and refused if one starts meanwhile. Palier does not apply a plan on its own to a stack whose services are all stopped: the stack page says "the stack is stopped" until it is started again.
 
 Below the services comes the plan, step by step. Each step shows:
 
@@ -50,6 +52,10 @@ The plan also says which versions it rules out and why, for example a database m
 | `palier postpone <stack> <YYYY-MM-DD>` | Postpone | Prevents automatic apply for this stack until that date. |
 
 Each decision is recorded with its author (`cli`, `auto`, the email of the person signed in to the web interface, or `interface` without sign-in) and its date.
+
+## History
+
+The History page lists the runs and the backups of a week, a month or a year, for all stacks or one, with a chart of the period.
 
 ## Follow a run
 
