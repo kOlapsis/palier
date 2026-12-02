@@ -7,6 +7,7 @@ services:
       dockerfile: deploy/Dockerfile
     environment:
       PALIER_LISTEN: ":8080"
+      DOMAIN: palier.lab.invalid
       PALIER_OIDC_ISSUER: ${LAB_OIDC_ISSUER:?}
       PALIER_OIDC_CLIENT_ID: palier
       PALIER_OIDC_CLIENT_SECRET: lab-secret

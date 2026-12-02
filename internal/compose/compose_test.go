@@ -6,6 +6,7 @@ package compose
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -188,5 +189,15 @@ services:
 	env := SetEnvVar([]byte("UPLOAD_LOCATION=./library\nIMMICH_VERSION=v1.105.1\n"), "IMMICH_VERSION", "v1.106.4")
 	if v, _ := EnvVar(env, "IMMICH_VERSION"); v != "v1.106.4" || !strings.Contains(string(env), "UPLOAD_LOCATION=./library") {
 		t.Fatalf("env: %s", env)
+	}
+}
+
+func TestComposeEnv(t *testing.T) {
+	t.Setenv("DOMAIN", "palier.example.com")
+	t.Setenv("PALIER_AI_KEY", "secret")
+	t.Setenv("HOME", "/var/lib/palier")
+	env := composeEnv()
+	if slices.ContainsFunc(env, func(v string) bool { return strings.HasPrefix(v, "DOMAIN=") || strings.HasPrefix(v, "PALIER_") }) || !slices.Contains(env, "HOME=/var/lib/palier") {
+		t.Errorf("env given to docker compose: %v", env)
 	}
 }

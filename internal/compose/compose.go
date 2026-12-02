@@ -46,12 +46,23 @@ func RunIO(ctx context.Context, dockerHost string, p Project, env []string, stdi
 	}
 	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, "docker-compose", append(full, args...)...)
-	cmd.Env = append(append(os.Environ(), env...), "DOCKER_HOST="+dockerHost)
+	cmd.Env = append(append(composeEnv(), env...), "DOCKER_HOST="+dockerHost)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("docker compose %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
+}
+
+// composeEnv keeps Palier's own variables out of docker compose, which would prefer them to the .env files of the stack when it interpolates.
+func composeEnv() []string {
+	var out []string
+	for _, k := range []string{"PATH", "HOME", "TMPDIR", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY"} {
+		if v, ok := os.LookupEnv(k); ok {
+			out = append(out, k+"="+v)
+		}
+	}
+	return out
 }
 
 // ImageFile returns the last of the files that sets the image of service.
