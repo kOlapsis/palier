@@ -169,7 +169,7 @@ func Read(ctx context.Context, e Endpoint, n notes.Note) (Digest, error) {
 func kept(d Digest, n notes.Note) Digest {
 	out := Digest{Facts: []plan.Fact{}, Passages: []string{}}
 	for _, f := range d.Facts {
-		if plan.Quoted(n.Body, f.Quote) {
+		if plan.Fits(f.Quote) && plan.Quoted(n.Body, f.Quote) {
 			f.SourceURL = n.URL
 			out.Facts = append(out.Facts, f)
 		}

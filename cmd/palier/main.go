@@ -593,6 +593,7 @@ func (a *app) digests(ctx context.Context, model ai.Endpoint, st *inventory.Stac
 		var body string
 		var d ai.Digest
 		if a.db.QueryRowContext(ctx, `SELECT body FROM digests WHERE key = ?`, ai.DigestKey(model, n)).Scan(&body) == nil && json.Unmarshal([]byte(body), &d) == nil {
+			d.Facts = slices.DeleteFunc(d.Facts, func(f plan.Fact) bool { return !plan.Fits(f.Quote) })
 			out[ai.DigestKey(model, n)] = d
 		} else {
 			todo = append(todo, n)

@@ -66,7 +66,6 @@ func TestValidateRejects(t *testing.T) {
 		"missing version":   {&Plan{Steps: []Step{step(Change{"outline", "1.10.1", "1.13.0"})}}, "not a version available"},
 		"wrong start":       {&Plan{Steps: []Step{step(Change{"outline", "1.11.0", "1.12.0"})}}, "starts from 1.11.0"},
 		"two versions":      {&Plan{Steps: []Step{step(Change{"outline", "1.10.1", "1.11.0"}, Change{"outline", "1.11.0", "1.12.0"})}}, "one version per service"},
-		"major redis":       {&Plan{Steps: []Step{step(Change{"redis", "7.2.4", "8.2.1"})}}, "its major does not change"},
 		"major postgres":    {&Plan{Steps: []Step{step(Change{"postgres", "16.4", "17.6"})}}, "without db_dump_restore"},
 		"unknown operation": {&Plan{Steps: []Step{{Risk: "safe", Reversible: "yes", Operations: []Operation{{Op: "shell", Service: "outline"}}}}}, "outside the vocabulary"},
 		"unknown risk":      {&Plan{Steps: []Step{{Risk: "low", Reversible: "yes"}}}, "risk level"},
@@ -74,11 +73,31 @@ func TestValidateRejects(t *testing.T) {
 		"no recreate":       {&Plan{Steps: []Step{{Risk: "safe", Reversible: "yes", Changes: []Change{{"redis", "7.2.4", "7.2.16"}}, Operations: []Operation{{Op: "set_image", Service: "redis", Image: "redis", Tag: "7.2.16"}}}}}, "no recreate"},
 		"autre image":       {&Plan{Steps: []Step{{Risk: "safe", Reversible: "yes", Changes: []Change{{"redis", "7.2.4", "7.2.16"}}, Operations: []Operation{{Op: "set_image", Service: "redis", Image: "busybox", Tag: "7.2.16"}, {Op: "recreate", Services: []string{"redis"}}}}}}, "changes the image"},
 	}
+	cases["major postgres"].plan.Steps[0].Facts = []Fact{{Category: "supported_dependency", Service: "outline", Dependency: "postgres", MaxVersion: "17", Quote: "supports PostgreSQL 14 to 17"}}
 	for name, c := range cases {
 		Validate(c.plan, outline())
 		if !strings.Contains(reasons(c.plan), c.want) {
 			t.Errorf("%s: want %q in:\n%s", name, c.want, reasons(c.plan))
 		}
+	}
+}
+
+func TestUncitedDependencyMajorDropped(t *testing.T) {
+	st := outline()
+	st.Services[0].DependsOn = []string{"redis"}
+	p := &Plan{Steps: []Step{step(Change{"outline", "1.10.1", "1.11.0"}), step(Change{"redis", "7.2.4", "8.2.1"})}}
+	p.Steps[1].Facts = []Fact{{Category: "supported_dependency", Service: "outline", Dependency: "redis", Quote: "v14+"}}
+	Validate(p, st)
+	if len(p.Incomplete) > 0 || len(p.Steps) != 1 || p.Steps[0].Changes[0].Service != "outline" {
+		t.Fatalf("steps %v, incomplete:\n%s", p.Steps, reasons(p))
+	}
+	if got := strings.Join(p.Withheld, "\n"); !strings.Contains(got, "redis 8.2.1 exists but is not offered") {
+		t.Fatalf("withheld:\n%s", got)
+	}
+	mixed := &Plan{Steps: []Step{step(Change{"outline", "1.10.1", "1.11.0"}, Change{"redis", "7.2.4", "8.2.1"})}}
+	Validate(mixed, st)
+	if !strings.Contains(reasons(mixed), "its major does not change") {
+		t.Fatalf("mixed step accepted:\n%s", reasons(mixed))
 	}
 }
 

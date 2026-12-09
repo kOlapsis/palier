@@ -143,8 +143,26 @@ func Blamed(p *Plan) []int {
 }
 
 // Validate checks p against the stack and the notes of its services, drops the facts whose quote is not in the
-// notes, and records every reason that makes the plan incomplete.
+// notes and the steps that only move a dependency to a major no quoted fact supports, and records every reason
+// that makes the plan incomplete.
 func Validate(p *Plan, st *inventory.Stack) {
+	given := len(p.Incomplete)
+	for {
+		uncited := validate(p, st)
+		if len(uncited) == 0 {
+			return
+		}
+		var kept []Step
+		for i, s := range p.Steps {
+			if !slices.Contains(uncited, i) {
+				kept = append(kept, s)
+			}
+		}
+		p.Steps, p.Incomplete = kept, p.Incomplete[:given]
+	}
+}
+
+func validate(p *Plan, st *inventory.Stack) []int {
 	services := map[string]*inventory.Service{}
 	current := map[string]string{}
 	for _, s := range st.Services {
@@ -205,11 +223,14 @@ func Validate(p *Plan, st *inventory.Stack) {
 	for _, s := range st.Services {
 		current[s.Name] = running(s)
 	}
+	var uncited []int
 	for i, s := range p.Steps {
 		for _, c := range s.Changes {
 			current[c.Service] = c.To
 		}
-		checkIntervals(p, i+1, s.Changes, current, services)
+		if checkIntervals(p, i+1, s.Changes, current, services) {
+			uncited = append(uncited, i)
+		}
 	}
 	checkTogether(p, st)
 	p.Withheld = withheld(p, st, current)
@@ -231,6 +252,7 @@ func Validate(p *Plan, st *inventory.Stack) {
 			p.incomplete("label palier.auto of %s: %q, expected all, minor, patch or off", svc.Name, svc.Auto)
 		}
 	}
+	return uncited
 }
 
 // checkGate requires the background check of the card after each step that changes a service whose card has one.
@@ -400,8 +422,9 @@ func compareTo(v, bound string) (int, bool) {
 	return 0, true
 }
 
-// checkIntervals checks that after step n each dependency stays in the range its client supports at the client's version of that step.
-func checkIntervals(p *Plan, n int, changes []Change, current map[string]string, services map[string]*inventory.Service) {
+// checkIntervals checks that after step n each dependency stays in the range its client supports at the client's
+// version of that step, and tells whether the step only moves dependencies to majors no fact cites.
+func checkIntervals(p *Plan, n int, changes []Change, current map[string]string, services map[string]*inventory.Service) bool {
 	latest := map[[3]string]Fact{}
 	for _, s := range p.Steps {
 		for _, f := range s.Facts {
@@ -417,9 +440,11 @@ func checkIntervals(p *Plan, n int, changes []Change, current map[string]string,
 			}
 		}
 	}
+	uncited, onlyMajors := false, len(changes) > 0
 	for _, c := range changes {
 		svc := services[c.Service]
 		if svc == nil || svc.Role != inventory.RoleDependency || Level(c.From, c.To) != "major" {
+			onlyMajors = false
 			continue
 		}
 		cited := false
@@ -427,6 +452,9 @@ func checkIntervals(p *Plan, n int, changes []Change, current map[string]string,
 			cited = cited || k[1] == c.Service
 		}
 		if !cited {
+			uncited = uncited || !slices.ContainsFunc(p.Steps, func(s Step) bool {
+				return slices.ContainsFunc(s.Facts, func(f Fact) bool { return f.Dependency == c.Service })
+			})
 			p.incomplete("step %d: %s is a dependency; its major does not change without a quoted fact from the application that supports it at its version of this step", n, c.Service)
 		}
 	}
@@ -439,6 +467,7 @@ func checkIntervals(p *Plan, n int, changes []Change, current map[string]string,
 			p.incomplete("step %d: %s %s supports %s up to %s, the plan moves it to %s", n, f.Service, current[f.Service], f.Dependency, f.MaxVersion, dep)
 		}
 	}
+	return uncited && onlyMajors
 }
 
 func mustParse(v string) version.V {
@@ -629,11 +658,16 @@ func Quoted(body, quote string) bool {
 	return strings.Contains(body, quote) || strings.Contains(strings.Join(strings.Fields(body), " "), strings.Join(strings.Fields(quote), " "))
 }
 
+// Fits tells whether a quote has the 20 to 1000 characters a fact needs.
+func Fits(quote string) bool {
+	length := utf8.RuneCountInString(quote)
+	return length >= 20 && length <= 1000
+}
+
 func checkFacts(p *Plan, n int, facts []Fact, st *inventory.Stack) []Fact {
 	var kept []Fact
 	for _, f := range facts {
-		length := utf8.RuneCountInString(f.Quote)
-		if !slices.Contains(Categories, f.Category) || length < 20 || length > 1000 {
+		if !slices.Contains(Categories, f.Category) || !Fits(f.Quote) {
 			p.incomplete("step %d: fact %s dropped (unknown category or quote outside 20 to 1000 characters)", n, f.Category)
 			continue
 		}
