@@ -122,3 +122,14 @@ func TestSuspects(t *testing.T) {
 		t.Errorf("over the budget: %q", got)
 	}
 }
+
+func TestPublishedStops(t *testing.T) {
+	s := &inventory.Service{
+		Available: []inventory.Release{{Tag: "2026.10.2"}, {Tag: "v4.3.1"}},
+		Maturing:  []inventory.Release{{Tag: "2026.11.0"}},
+	}
+	got := strings.Join(publishedStops([]string{"2026.9", "2026.10", "2026.11", "2026.12", "2027.1", "4.3"}, s), ",")
+	if got != "2026.10,2026.11,4.3" {
+		t.Fatalf("stops: %s", got)
+	}
+}

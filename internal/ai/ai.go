@@ -304,7 +304,7 @@ func Propose(ctx context.Context, e Endpoint, st *inventory.Stack, digests map[s
 				checks = append(checks, k)
 			}
 			slices.Sort(checks)
-			fmt.Fprintf(&prompt, "<card service=%q>\nRequired upgrade stops (latest patch of each minor): %s\nChecks available for exec_check and gates: %s\n</card>\n", s.Name, strings.Join(card.Stops, ", "), strings.Join(checks, ", "))
+			fmt.Fprintf(&prompt, "<card service=%q>\nRequired upgrade stops (latest patch of each minor): %s\nChecks available for exec_check and gates: %s\n</card>\n", s.Name, strings.Join(publishedStops(card.Stops, s), ", "), strings.Join(checks, ", "))
 		}
 		if len(s.Via) > 0 {
 			fmt.Fprintf(&prompt, "<operator_stops service=%q>\nThe operator requires one step that ends exactly at each of these versions, in this order: %s\n</operator_stops>\n", s.Name, strings.Join(s.Via, ", "))
@@ -519,4 +519,18 @@ func readChat(answer []byte) (string, error) {
 		}
 	}
 	return text, nil
+}
+
+func publishedStops(stops []string, s *inventory.Service) []string {
+	var out []string
+	for _, stop := range stops {
+		minor, ok := version.Parse(stop)
+		if ok && len(minor.Nums) >= 2 && slices.ContainsFunc(append(slices.Clone(s.Available), s.Maturing...), func(r inventory.Release) bool {
+			v, ok := version.Parse(r.Tag)
+			return ok && len(v.Nums) >= 2 && slices.Equal(v.Nums[:2], minor.Nums[:2])
+		}) {
+			out = append(out, stop)
+		}
+	}
+	return out
 }
