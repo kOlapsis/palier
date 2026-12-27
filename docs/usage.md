@@ -23,7 +23,8 @@ A large version jump can take a long time. GitLab, with 13 required stops and th
 | awaiting decision | A plan exists, but Palier cannot apply it on its own: a step is blocking or irreversible, the stack is postponed, or `PALIER_AUTO` or the `palier.auto` label of a service excludes it. The reason is given on the stack page. |
 | incomplete plan | The plan did not pass the checks. The reason is shown, and the plan is not applied. |
 | detection incomplete | The versions of a service could not be read from the registry. |
-| running, completed, rolled back, failed, abandoned, stopped | Result of the last run. |
+| running, completed, rolled back, failed, abandoned, stopped, kept | Result of the last run. |
+| held | A step failed and the run waits for your decision: roll it back or keep the state it left. Nothing more is applied on this stack until then. |
 | observed only | Container started outside Compose. Palier shows it but does not touch it. |
 
 ## The stack page
@@ -50,6 +51,8 @@ The plan also says which versions it rules out and why, for example a database m
 | `palier ignore <stack> <service> <version>` | Ignore *service version* | Removes this version from the proposed versions. The plan is recomputed without it. |
 | `palier accept <stack> <service> <version>` | Take *version* now | Proposes a version that is still maturing, without waiting for the end of the delay. The plan is recomputed with it. |
 | `palier postpone <stack> <YYYY-MM-DD>` | Postpone | Prevents automatic apply for this stack until that date. |
+| `palier rollback <run>` | Roll back | Rolls a [held run](configuration.md#palieron_failure) back to its last verified step. |
+| `palier keep <run>` | Keep this state | Keeps the state a held run left and deletes its volume copies. |
 
 Each decision is recorded with its author (`cli`, `auto`, the email of the person signed in to the web interface, or `interface` without sign-in) and its date.
 
@@ -59,7 +62,7 @@ The History page lists the runs and the backups of a week, a month or a year, fo
 
 ## Follow a run
 
-`palier apply` follows the run it starts until it ends; `palier log <run> -f` follows any run. In the web interface, the `/runs/{id}` page refreshes by itself. It shows the result at the top, the steps of the plan (verified, running, failed or upcoming), then each phase of the run. During a run, the stack page also shows these steps. On failure, it gives the cause, the details of the rollback and an excerpt of the logs of the service that failed.
+`palier apply` follows the run it starts until it ends; `palier log <run> -f` follows any run. In the web interface, the `/runs/{id}` page refreshes by itself. It shows the result at the top, the steps of the plan (verified, running, failed or upcoming), then each phase of the run. During a run, the stack page also shows these steps. On failure, it gives the cause, the details of the rollback and an excerpt of the logs of the service that failed. On a [held run](configuration.md#palieron_failure), it gives the cause and two buttons, Roll back and Keep this state, also reachable with `palier rollback <run>` and `palier keep <run>`.
 
 A run ends in one of these states:
 
@@ -123,6 +126,8 @@ If `PALIER_WEBHOOK_URL` is set, Palier sends a JSON `POST` to it for each of the
 | `run_failed` | The rollback failed. |
 | `run_abandoned` | A run was abandoned before any change. |
 | `run_stopped` | A run stopped after a verified step, waiting for a check of the catalog card. |
+| `run_held` | A run is waiting for a decision: roll it back or keep the state it left. |
+| `run_kept` | A held run was kept: the stack stays as the failed step left it. |
 | `backup_done` | A backup asked by a `palier.backup` label was sent off the machine, before the update. One event per file. |
 | `backup_failed` | A backup failed; the run is abandoned and nothing is changed. |
 

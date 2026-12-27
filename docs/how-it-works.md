@@ -127,7 +127,7 @@ The same holds for a service that depends, through `depends_on`, on a service of
 4. Verification follows each step. Once the step is verified, Palier takes a new restore point of the stack as it is, then deletes the previous one, and moves to the next step.
 5. At the end of the run, the last restore point is deleted, and so are the images the run replaced: the one each service started from and those of the steps in between. After a rollback, the images pulled for the step that did not pass go too. Docker keeps any image a container still uses, so an image shared with another stack stays.
 
-What a run leaves on the disk is therefore the images in service, and nothing of its own. When Palier starts, it also removes the throwaway containers and the volume copies that a Palier stopped in the middle of a run left behind, except the copies of a run whose rollback did not pass.
+What a run leaves on the disk is therefore the images in service, and nothing of its own. When Palier starts, it also removes the throwaway containers and the volume copies that a Palier stopped in the middle of a run left behind, except the copies of a run whose rollback did not pass or that waits for a decision.
 
 Modified Compose files keep their owner, group and mode. An image whose tag holds a variable is changed in the `.env` file: `image: postgres:${PG_TAG}`, or with text around the variable, as `image: app:${APP_VERSION}-slim`, where Palier writes the version without the `-slim`.
 
@@ -144,11 +144,11 @@ No HTTP probe and no application test is added.
 
 ## 7. Rollback
 
-If a step fails, the whole stack goes back to the last restore point: that of the last verified step, or the initial one if the first step fails. Files, images and volumes are restored, then verified again. If GitLab fails at its sixth stop, it stays at the fifth, already verified and running, and the next run starts from there. A step is never left half applied.
+If a step fails, the whole stack goes back to the last restore point: that of the last verified step, or the initial one if the first step fails. Files, images and volumes are restored, then verified again. If GitLab fails at its sixth stop, it stays at the fifth, already verified and running, and the next run starts from there. A step is never left half applied. Unless a service of the stack asks otherwise with [`palier.on_failure: hold`](configuration.md#palieron_failure): the run then holds, the stack stays as the failed step left it with its volume copies, and you choose between rolling back and keeping that state. A failure while the volumes are being copied, before anything has changed, still rolls back.
 
 If Palier is stopped in the middle of a run, it resumes it at restart: the stack goes back to the last verified step.
 
-Palier does not insist. After a run that did not pass, it applies nothing on that stack on its own for a day, whatever the plan has become and even if Palier restarts. After three rollbacks in a row, or one rollback that did not pass, it stops until a run passes: `palier apply` or the Apply button, once the stack is in order. `palier status` and the stack page say why.
+Palier does not insist. After a run that did not pass, it applies nothing on that stack on its own for a day, whatever the plan has become and even if Palier restarts. After three rollbacks in a row, or one rollback that did not pass, it stops until a run passes: `palier apply` or the Apply button, once the stack is in order. A held run blocks every apply on its stack, automatic or not, until it is rolled back or kept. `palier status` and the stack page say why.
 
 ## Databases
 

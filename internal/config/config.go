@@ -33,6 +33,7 @@ type Config struct {
 	Maturation     time.Duration
 	StableSeconds  int
 	Auto           string
+	OnFailure      string
 	WebhookURL     string
 	WebhookSecret  string
 	Chats          []notify.Chat
@@ -74,6 +75,7 @@ func Load(getenv func(string) string) (Config, error) {
 		AIURL:          strings.TrimSuffix(get("PALIER_AI_URL", ""), "/"),
 		AIModel:        get("PALIER_AI_MODEL", ""),
 		Auto:           get("PALIER_AUTO", "all"),
+		OnFailure:      get("PALIER_ON_FAILURE", "rollback"),
 		WebhookURL:     get("PALIER_WEBHOOK_URL", ""),
 		WebhookSecret:  getenv("PALIER_WEBHOOK_SECRET"),
 		GitHubToken:    get("PALIER_GITHUB_TOKEN", ""),
@@ -122,6 +124,11 @@ func Load(getenv func(string) string) (Config, error) {
 	case "off", "patch", "minor", "all":
 	default:
 		errs = append(errs, fmt.Errorf("PALIER_AUTO: %q, expected all, minor, patch or off", c.Auto))
+	}
+	switch c.OnFailure {
+	case "rollback", "hold":
+	default:
+		errs = append(errs, fmt.Errorf("PALIER_ON_FAILURE: %q, expected rollback or hold", c.OnFailure))
 	}
 	switch c.AIProvider {
 	case "anthropic":

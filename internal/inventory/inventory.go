@@ -86,6 +86,7 @@ type Service struct {
 	Backup          string           `json:"backup,omitempty"`
 	BackupTo        string           `json:"backup_to,omitempty"`
 	Bulk            []string         `json:"bulk,omitempty"`
+	OnFailure       string           `json:"on_failure,omitempty"`
 	Auto            string           `json:"auto,omitempty"`
 	Maturation      string           `json:"maturation,omitempty"`
 	Notes           []notes.Note     `json:"notes,omitempty"`
@@ -120,6 +121,12 @@ const (
 	RoleApplication = "application"
 	RoleDependency  = "dependency"
 	RoleObserved    = "observed"
+)
+
+// What Palier does when a step of a run fails on a service: roll the stack back, or hold and wait for a decision.
+const (
+	OnFailureRollback = "rollback"
+	OnFailureHold     = "hold"
 )
 
 const (
@@ -212,6 +219,9 @@ func Scan(ctx context.Context, dc *docker.Client) ([]*Stack, error) {
 						st.Errors = append(st.Errors, fmt.Sprintf("label palier.bulk of %s: %q, expected absolute container paths separated by commas", s.Name, b))
 					}
 				}
+				if s.OnFailure != "" && s.OnFailure != OnFailureRollback && s.OnFailure != OnFailureHold {
+					st.Errors = append(st.Errors, fmt.Sprintf("label palier.on_failure of %s: %q, expected rollback or hold; PALIER_ON_FAILURE applies", s.Name, s.OnFailure))
+				}
 			}
 		}
 		assignRoles(st)
@@ -267,6 +277,7 @@ func inspect(ctx context.Context, dc *docker.Client, c docker.Container) (*Servi
 			svc.Bulk = append(svc.Bulk, b)
 		}
 	}
+	svc.OnFailure = strings.TrimSpace(c.Labels["palier.on_failure"])
 	svc.Auto = strings.TrimSpace(c.Labels["palier.auto"])
 	svc.Maturation = strings.TrimSpace(c.Labels["palier.maturation"])
 	svc.roleLabel = strings.TrimSpace(c.Labels["palier.role"])

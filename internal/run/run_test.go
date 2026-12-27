@@ -5,6 +5,7 @@ package run
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kolapsis/palier/internal/inventory"
+	"github.com/kolapsis/palier/internal/plan"
 	"github.com/kolapsis/palier/internal/store"
 )
 
@@ -226,5 +228,83 @@ func TestBetween(t *testing.T) {
 	archives, err := BackupsBetween(context.Background(), db, from, to)
 	if err != nil || len(archives) != 2 || archives[0].Run != 2 || archives[1].Run != 3 {
 		t.Fatalf("archives %+v, %v", archives, err)
+	}
+}
+
+func TestHoldPolicy(t *testing.T) {
+	st := func(onFailure string) *inventory.Stack {
+		return &inventory.Stack{Name: "s", Services: []*inventory.Service{{Name: "app", OnFailure: onFailure}}}
+	}
+	p := &plan.Plan{Steps: []plan.Step{{Changes: []plan.Change{{Service: "app", From: "1", To: "2"}}}}}
+	for _, c := range []struct {
+		label, fallback string
+		want            bool
+	}{
+		{"", "rollback", false},
+		{"", "hold", true},
+		{"", "", false},
+		{"hold", "rollback", true},
+		{"rollback", "hold", false},
+		{"sidecar", "hold", true},
+		{"sidecar", "rollback", false},
+	} {
+		if got := holdPolicy(st(c.label), p, c.fallback); got != c.want {
+			t.Errorf("holdPolicy(label %q, fallback %q) = %v, want %v", c.label, c.fallback, got, c.want)
+		}
+	}
+	if holdPolicy(st("hold"), &plan.Plan{}, "rollback") {
+		t.Errorf("a run that changes nothing holds nothing")
+	}
+}
+
+func TestBeginRefusesHeld(t *testing.T) {
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO runs (id, stack, status, dry_run, author, plan, started) VALUES (1, 's', ?, 0, 'auto', '{}', ?)`, Held, now()); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{DB: db}
+	if _, err := e.Begin(context.Background(), "s", &plan.Plan{}, "me", false); !errors.Is(err, ErrHeld) {
+		t.Errorf("Begin on a stack with a held run = %v, want ErrHeld", err)
+	}
+	if _, err := e.Begin(context.Background(), "other", &plan.Plan{}, "me", false); err != nil {
+		t.Errorf("Begin on another stack = %v", err)
+	}
+	if _, err := db.Exec(`UPDATE runs SET status = ? WHERE id = 1`, RolledBack); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Begin(context.Background(), "s", &plan.Plan{}, "me", false); err != nil {
+		t.Errorf("Begin once the run is rolled back = %v", err)
+	}
+}
+
+func TestLoadHeld(t *testing.T) {
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, r := range []struct {
+		id     int
+		status string
+	}{{1, Held}, {2, RolledBack}} {
+		if _, err := db.Exec(`INSERT INTO runs (id, stack, status, dry_run, author, plan, checkpoint, error, started) VALUES (?, 's', ?, 0, 'auto', ?, ?, 'step 1 failed', ?)`,
+			r.id, r.status, `{"steps":[{"changes":[{"service":"app","from":"1","to":"2"}]}]}`, `{"step":1,"hold":true}`, now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := &Engine{DB: db}
+	if _, err := e.loadHeld(context.Background(), 2); err == nil || !strings.Contains(err.Error(), "not waiting for a decision") {
+		t.Errorf("loadHeld on a rolled back run = %v, want a refusal", err)
+	}
+	d, err := e.loadHeld(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.cp.Step != 1 || !d.cp.Hold || d.cause.Error() != "step 1 failed" || len(d.plan.Steps) != 1 {
+		t.Errorf("loadHeld = %+v", d)
 	}
 }

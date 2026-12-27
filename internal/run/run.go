@@ -37,9 +37,11 @@ const (
 	Failed     = "failed"
 	Abandoned  = "abandoned"
 	Stopped    = "stopped"
+	Held       = "held"
+	Kept       = "kept"
 )
 
-var results = map[string]string{Done: "completed", RolledBack: "rolled back", Failed: "failed", Abandoned: "abandoned", Stopped: "stopped after a verified step"}
+var results = map[string]string{Done: "completed", RolledBack: "rolled back", Failed: "failed", Abandoned: "abandoned", Stopped: "stopped after a verified step", Held: "waiting for a decision", Kept: "kept after a failed step"}
 
 // Engine applies plans on the local engine.
 type Engine struct {
@@ -48,6 +50,7 @@ type Engine struct {
 	DockerHost string
 	Registry   *registry.Client
 	Stable     time.Duration
+	OnFailure  string
 	DataDir    string
 	BackupTo   string
 	BackupKeep int
@@ -65,6 +68,7 @@ type Checkpoint struct {
 	Snapshots      []Snapshot          `json:"snapshots"`
 	SnapshotsDone  bool                `json:"snapshots_done"`
 	CreatedVolumes []string            `json:"created_volumes"`
+	Hold           bool                `json:"hold,omitempty"` // a failed step holds the run for a decision instead of rolling back
 }
 
 // Saved is a service as it ran before the run.
@@ -80,8 +84,19 @@ type Saved struct {
 // ErrBusy means a run is already in progress on the stack.
 var ErrBusy = errors.New("a run is already in progress on this stack")
 
+// ErrHeld means a run of the stack waits for a decision: roll it back or keep it before applying again.
+var ErrHeld = errors.New("a run is waiting for a decision on this stack: roll it back or keep it first")
+
 // Begin records a new run of p on stack.
 func (e *Engine) Begin(ctx context.Context, stack string, p *plan.Plan, author string, dryRun bool) (int64, error) {
+	var held int64
+	err := e.DB.QueryRowContext(ctx, `SELECT id FROM runs WHERE stack = ? AND status = ? LIMIT 1`, stack, Held).Scan(&held)
+	if err == nil {
+		return 0, fmt.Errorf("run %d: %w", held, ErrHeld)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
 	body, err := json.Marshal(p)
 	if err != nil {
 		return 0, err
@@ -165,6 +180,7 @@ func (e *Engine) Execute(ctx context.Context, id int64, st *inventory.Stack, p *
 	}
 	cp, err := checkpoint(st)
 	if err == nil {
+		cp.Hold = holdPolicy(st, p, e.OnFailure)
 		err = e.save(id, cp)
 	}
 	if err != nil {
@@ -208,6 +224,10 @@ func (e *Engine) Execute(ctx context.Context, id int64, st *inventory.Stack, p *
 				err = fmt.Errorf("Palier was stopped during step %d", i+1)
 			}
 			e.event(id, "step %d failed: %v", i+1, err)
+			if cp.Hold {
+				e.hold(id, err)
+				return
+			}
 			pulled := e.imageIDs(context.WithoutCancel(ctx), targets(step))
 			if e.rollback(context.WithoutCancel(ctx), id, cp, err) {
 				e.dropImages(context.WithoutCancel(ctx), id, append(replaced, pulled...))
@@ -219,6 +239,10 @@ func (e *Engine) Execute(ctx context.Context, id int64, st *inventory.Stack, p *
 			next, err := e.advance(ctx, id, cp, &plan.Plan{Steps: p.Steps[i+1:]}, i+1)
 			if err != nil {
 				e.event(id, "cannot create checkpoint after step %d: %v", i+1, err)
+				if cp.Hold {
+					e.hold(id, err)
+					return
+				}
 				e.rollback(context.WithoutCancel(ctx), id, cp, err)
 				return
 			}
@@ -301,6 +325,7 @@ func (e *Engine) advance(ctx context.Context, id int64, prev *Checkpoint, rest *
 		return nil, err
 	}
 	cp.Step = done
+	cp.Hold = prev.Hold
 	if err := e.snapshot(ctx, id, now, cp, changedServices(now, rest)); err != nil {
 		e.dropSnapshots(context.WithoutCancel(ctx), id, cp)
 		return nil, err
@@ -336,6 +361,25 @@ func changedServices(st *inventory.Stack, p *plan.Plan) []string {
 		}
 	}
 	return out
+}
+
+// holdPolicy reports whether a failed step of p on st holds the run for a decision instead of rolling back: at least one
+// service the run changes asks it, by its palier.on_failure label, else by the PALIER_ON_FAILURE default.
+func holdPolicy(st *inventory.Stack, p *plan.Plan, fallback string) bool {
+	for _, name := range changedServices(st, p) {
+		s := service(st, name)
+		if s == nil {
+			continue
+		}
+		policy := s.OnFailure
+		if policy != inventory.OnFailureHold && policy != inventory.OnFailureRollback {
+			policy = fallback
+		}
+		if policy == inventory.OnFailureHold {
+			return true
+		}
+	}
+	return false
 }
 
 func firstChanges(p *plan.Plan, service string) []plan.Change {
@@ -794,6 +838,13 @@ func (e *Engine) check(ctx context.Context, project string, services []string, r
 	return "", nil
 }
 
+// hold leaves the stack as the failed step left it and finishes the run waiting for a decision: the volume copies stay,
+// and nothing is applied on the stack until the run is rolled back or kept.
+func (e *Engine) hold(id int64, cause error) {
+	e.event(id, "the stack is left as it is and the volume copies are kept: roll this run back or keep it, with palier rollback %d or palier keep %d, or on its page", id, id)
+	e.finish(id, Held, cause)
+}
+
 // rollback puts the stack back at cp and reports whether it could.
 func (e *Engine) rollback(ctx context.Context, id int64, cp *Checkpoint, cause error) bool {
 	if cp.Step > 0 {
@@ -848,6 +899,69 @@ func (e *Engine) restore(ctx context.Context, id int64, cp *Checkpoint) error {
 	return nil
 }
 
+// decision is a held run ready to be rolled back or kept.
+type decision struct {
+	cp    Checkpoint
+	plan  plan.Plan
+	cause error
+}
+
+// loadHeld loads a run waiting for a decision, or an error when it is not in that state.
+func (e *Engine) loadHeld(ctx context.Context, id int64) (*decision, error) {
+	var status, planBody, cpBody, cause string
+	if err := e.DB.QueryRowContext(ctx, `SELECT status, plan, checkpoint, error FROM runs WHERE id = ?`, id).Scan(&status, &planBody, &cpBody, &cause); err != nil {
+		return nil, err
+	}
+	if status != Held {
+		return nil, fmt.Errorf("run %d is not waiting for a decision (status %s)", id, status)
+	}
+	var d decision
+	if err := json.Unmarshal([]byte(cpBody), &d.cp); err != nil {
+		return nil, fmt.Errorf("run %d: unreadable checkpoint: %w", id, err)
+	}
+	if err := json.Unmarshal([]byte(planBody), &d.plan); err != nil {
+		return nil, fmt.Errorf("run %d: unreadable plan: %w", id, err)
+	}
+	d.cause = errors.New(cause)
+	return &d, nil
+}
+
+// planImages returns the IDs of the images the steps of p name on this machine.
+func (e *Engine) planImages(ctx context.Context, p plan.Plan) []string {
+	var refs []string
+	for _, s := range p.Steps {
+		refs = append(refs, targets(s)...)
+	}
+	return e.imageIDs(ctx, refs)
+}
+
+// RollbackRun rolls a held run back on the decision of author: the stack returns to its last verified step.
+func (e *Engine) RollbackRun(ctx context.Context, id int64, author string) error {
+	d, err := e.loadHeld(ctx, id)
+	if err != nil {
+		return err
+	}
+	e.event(id, "rollback decided by %s", author)
+	if e.rollback(ctx, id, &d.cp, d.cause) {
+		e.dropImages(ctx, id, append(images(&d.cp), e.planImages(ctx, d.plan)...))
+	}
+	return nil
+}
+
+// KeepRun keeps the state a held run left on the decision of author: the stack stays as the failed step left it, and the
+// volume copies and the images the run replaced go away, as at the end of a run that passed.
+func (e *Engine) KeepRun(ctx context.Context, id int64, author string) error {
+	d, err := e.loadHeld(ctx, id)
+	if err != nil {
+		return err
+	}
+	e.event(id, "kept by %s: the stack stays as the failed step left it", author)
+	e.dropSnapshots(ctx, id, &d.cp)
+	e.dropImages(ctx, id, append(images(&d.cp), e.planImages(ctx, d.plan)...))
+	e.finish(id, Kept, d.cause)
+	return nil
+}
+
 // Recover finishes the runs a stopped Palier left running: rolled back when they had modified the stack, abandoned otherwise.
 func (e *Engine) Recover(ctx context.Context) error {
 	rows, err := e.DB.QueryContext(ctx, `SELECT id, modified, checkpoint FROM runs WHERE status = ?`, Running)
@@ -883,6 +997,10 @@ func (e *Engine) Recover(ctx context.Context) error {
 			continue
 		}
 		e.event(p.id, "recovery at startup: the stack had been modified")
+		if cp.Hold {
+			e.hold(p.id, cause)
+			continue
+		}
 		e.rollback(ctx, p.id, &cp, cause)
 	}
 	return nil
@@ -910,7 +1028,7 @@ func (e *Engine) sweep(ctx context.Context) {
 	}
 	for _, v := range copies.Volumes {
 		var status string
-		if e.DB.QueryRowContext(ctx, `SELECT status FROM runs WHERE id = ?`, v.Labels["palier.run"]).Scan(&status) == nil && (status == Failed || status == Running) {
+		if e.DB.QueryRowContext(ctx, `SELECT status FROM runs WHERE id = ?`, v.Labels["palier.run"]).Scan(&status) == nil && (status == Failed || status == Running || status == Held) {
 			continue
 		}
 		if e.Docker.Delete(ctx, "/volumes/"+url.PathEscape(v.Name)) == nil {

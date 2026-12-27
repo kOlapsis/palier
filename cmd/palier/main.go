@@ -184,7 +184,7 @@ func setup() (*app, error) {
 		}
 	}
 	a := &app{}
-	eng := &run.Engine{DB: db, Docker: dc, DockerHost: cfg.DockerHost, Registry: reg, Stable: time.Duration(cfg.StableSeconds) * time.Second, DataDir: cfg.DataDir,
+	eng := &run.Engine{DB: db, Docker: dc, DockerHost: cfg.DockerHost, Registry: reg, Stable: time.Duration(cfg.StableSeconds) * time.Second, OnFailure: cfg.OnFailure, DataDir: cfg.DataDir,
 		BackupTo: cfg.BackupTo, BackupKeep: cfg.BackupKeep}
 	for _, v := range os.Environ() {
 		if strings.HasPrefix(v, "RCLONE_") {
@@ -192,7 +192,7 @@ func setup() (*app, error) {
 		}
 	}
 	eng.Finished = func(stack string, id int64, status, cause string) {
-		events := map[string]string{run.Done: "run_done", run.RolledBack: "run_rolled_back", run.Failed: "run_failed", run.Abandoned: "run_abandoned", run.Stopped: "run_stopped"}
+		events := map[string]string{run.Done: "run_done", run.RolledBack: "run_rolled_back", run.Failed: "run_failed", run.Abandoned: "run_abandoned", run.Stopped: "run_stopped", run.Held: "run_held", run.Kept: "run_kept"}
 		a.notify(map[string]any{"event": events[status], "stack": stack, "run": id, "status": status, "error": cause})
 	}
 	eng.BackedUp = func(stack string, id int64, b run.Archive) {
@@ -754,6 +754,8 @@ func retry(last int64, statuses []string, at, now time.Time) (bool, string) {
 		rolledBack++
 	}
 	switch {
+	case statuses[0] == run.Held:
+		return false, fmt.Sprintf("run %d is waiting for a decision: Palier applies nothing on this stack until it is rolled back or kept", last)
 	case statuses[0] == run.Failed:
 		return false, fmt.Sprintf("run %d failed and its rollback did not pass: Palier applies nothing on this stack on its own until a run passes", last)
 	case rolledBack >= strikes:
@@ -1031,8 +1033,27 @@ func serve() error {
 			}
 			return a.automatic(ctx, st, p)
 		},
-		Run:     func(id int64) (*run.View, error) { return run.Load(ctx, a.db, id) },
-		Runs:    func(stack string) ([]run.View, error) { return run.List(ctx, a.db, stack, 20) },
+		Run:  func(id int64) (*run.View, error) { return run.Load(ctx, a.db, id) },
+		Runs: func(stack string) ([]run.View, error) { return run.List(ctx, a.db, stack, 20) },
+		Resolve: func(id int64, author, action string) error {
+			slog.Info("run decision", "run", id, "author", author, "action", action)
+			var err error
+			switch action {
+			case "rollback":
+				err = a.eng.RollbackRun(ctx, id, author)
+			case "keep":
+				err = a.eng.KeepRun(ctx, id, author)
+			default:
+				return fmt.Errorf("unknown action %q", action)
+			}
+			if err != nil {
+				return err
+			}
+			if v, err := run.Load(ctx, a.db, id); err == nil {
+				ask(v.Stack)
+			}
+			return nil
+		},
 		Backups: func(stack string) ([]run.Archive, error) { return run.LastBackups(ctx, a.db, stack) },
 		History: func(from, to time.Time) ([]run.View, []run.Archive, error) {
 			runs, err := run.Between(ctx, a.db, from, to)

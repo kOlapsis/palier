@@ -585,3 +585,44 @@ func TestAnalyzingShownOnPages(t *testing.T) {
 		t.Error("the page of the stack does not say the AI is analyzing it, or does not refresh every 3 s")
 	}
 }
+
+func TestHeldRunPage(t *testing.T) {
+	h := New(Deps{
+		Current: func() Snapshot { return Snapshot{} },
+		Run: func(int64) (*run.View, error) {
+			return &run.View{ID: 7, Stack: "whoami", Status: run.Held, Author: "auto", Error: "app is unhealthy",
+				Steps: []string{"whoami v1.10.1 to v1.12.0"}}, nil
+		},
+	})
+	r := httptest.NewRequest("GET", "/runs/7", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body := w.Body.String()
+	for _, want := range []string{"waiting for a decision", `action="/runs/7/rollback"`, `action="/runs/7/keep"`, "app is unhealthy", "palier rollback"} {
+		if w.Code != http.StatusOK || !strings.Contains(body, want) {
+			t.Errorf("/runs/7: %d, %q missing", w.Code, want)
+		}
+	}
+}
+
+func TestKeptRunPage(t *testing.T) {
+	h := New(Deps{
+		Current: func() Snapshot { return Snapshot{} },
+		Run: func(int64) (*run.View, error) {
+			return &run.View{ID: 8, Stack: "whoami", Status: run.Kept, Author: "me", Error: "app is unhealthy",
+				Steps: []string{"whoami v1.10.1 to v1.12.0"}}, nil
+		},
+	})
+	r := httptest.NewRequest("GET", "/runs/8", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	body := w.Body.String()
+	for _, want := range []string{"kept despite a failed step", "volume copies are deleted"} {
+		if w.Code != http.StatusOK || !strings.Contains(body, want) {
+			t.Errorf("/runs/8: %d, %q missing", w.Code, want)
+		}
+	}
+	if strings.Contains(body, "/runs/8/rollback") {
+		t.Errorf("/runs/8: a kept run offers no decision")
+	}
+}

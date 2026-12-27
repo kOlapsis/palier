@@ -122,6 +122,7 @@ func TestRetryStopsLoops(t *testing.T) {
 		{"abandoned an hour ago", []string{"abandoned"}, hour, false, "next automatic try on"},
 		{"three rollbacks in a row, even long ago", []string{"rolled_back", "rolled_back", "rolled_back"}, twoDays, false, "last 3 runs were rolled back"},
 		{"a rollback that failed, even long ago", []string{"failed", "done"}, twoDays, false, "its rollback did not pass"},
+		{"a held run, even long ago", []string{"held"}, twoDays, false, "waiting for a decision"},
 	} {
 		ok, why := retry(7, c.statuses, c.at, now)
 		if ok != c.ok || !strings.Contains(why, c.why) {

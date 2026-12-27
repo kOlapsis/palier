@@ -92,6 +92,7 @@ type Deps struct {
 	Automatic func(stack string, p *plan.Plan) (bool, string)
 	Run       func(id int64) (*run.View, error)
 	Runs      func(stack string) ([]run.View, error)
+	Resolve   func(id int64, author, action string) error
 	Backups   func(stack string) ([]run.Archive, error)
 	History   func(from, to time.Time) ([]run.View, []run.Archive, error)
 	Rescan    func(stack string)
@@ -120,6 +121,8 @@ var stateNames = map[string]string{
 	run.RolledBack: "rolled back",
 	run.Abandoned:  "abandoned",
 	run.Stopped:    "stopped",
+	run.Held:       "held",
+	run.Kept:       "kept",
 }
 
 // plan returns the stored plan of a stack, or nil when a run finished after it was computed and it no longer describes the stack.
@@ -151,7 +154,7 @@ func (s *server) state(st *inventory.Stack) string {
 	if runs, _ := s.deps.Runs(st.Name); len(runs) > 0 && !runs[0].DryRun {
 		pending := rec != nil && len(rec.Plan.Steps) > 0
 		switch status := runs[0].Status; {
-		case status == run.Running, status == run.Failed && (pending || !st.Healthy()):
+		case status == run.Running, status == run.Held, status == run.Failed && (pending || !st.Healthy()):
 			return stateNames[status]
 		case s.deps.Analyzing != nil && s.deps.Analyzing(st.Name):
 		case pending && stateNames[status] != "":
@@ -309,6 +312,7 @@ func Severities(list []notes.Advisory) string {
 
 var labels = map[string]string{
 	"done": "completed", "rolled_back": "rolled back",
+	"held": "waiting for decision", "kept": "kept",
 	"ai": "AI", "versions": "versions only",
 }
 
@@ -319,6 +323,7 @@ var tones = map[string]string{
 	"up to date": "ok", "done": "ok", "safe": "ok", "yes": "ok",
 	"plan ready": "accent", "running": "run", "computing plan": "run", "checking versions": "run", "analyzing with AI": "run",
 	"awaiting decision": "warn", "detection incomplete": "warn", "rolled back": "warn", "stopped": "warn", "rolled_back": "warn", "attention": "warn", "conditional": "warn",
+	"held": "warn", "kept": "warn",
 	"incomplete plan": "bad", "failed": "bad", "blocking": "bad", "no": "bad",
 }
 
@@ -492,6 +497,9 @@ func New(deps Deps) http.Handler {
 		})
 	}
 	s.mux.HandleFunc("GET /runs/{id}", s.run)
+	for _, action := range []string{"rollback", "keep"} {
+		s.mux.HandleFunc("POST /runs/{id}/"+action, s.resolve(action))
+	}
 	s.mux.HandleFunc("GET /history", s.history)
 	s.mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusOK, "settings.html", struct {
@@ -804,7 +812,26 @@ func (s *server) run(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.render(w, http.StatusOK, "run.html", v)
+	s.render(w, http.StatusOK, "run.html", struct {
+		*run.View
+		DecisionError string
+	}{v, r.URL.Query().Get("error")})
+}
+
+// resolve applies the decision of a person on a held run: roll it back or keep the state it left.
+func (s *server) resolve(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		target := fmt.Sprintf("/runs/%d", id)
+		if err := s.deps.Resolve(id, s.who(r), action); err != nil {
+			target += "?error=" + url.QueryEscape(err.Error())
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
+	}
 }
 
 func (s *server) render(w http.ResponseWriter, status int, page string, data any) {

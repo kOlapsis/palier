@@ -67,6 +67,9 @@ func problems(snap web.Snapshot, last map[string]run.View, plans map[string]*pla
 			path := fmt.Sprintf("/runs/%d", r.ID)
 			cause := r.Error
 			switch {
+			case r.Status == run.Held:
+				out = append(out, notify.Problem{Key: st.Name + ":held", Stack: st.Name, Level: notify.Alert, Title: st.Name + ": update waiting for a decision",
+					Detail: cause, Action: fmt.Sprintf("The stack stays as the failed step left it and the volume copies are kept. Roll the run back or keep it with palier rollback %d or palier keep %d, or on its page. Nothing more is applied on this stack until then.%s", r.ID, r.ID, log), Path: path})
 			case r.Status == run.Failed && (pending || !st.Healthy()):
 				out = append(out, notify.Problem{Key: st.Name + ":failed", Stack: st.Name, Level: notify.Alert, Title: st.Name + ": rollback failed",
 					Detail: cause, Action: "Palier could not put the stack back as it was, and does not touch it any more. The run log says what is left in the modified state." + log, Path: path})
@@ -146,7 +149,7 @@ func (a *app) report(ctx context.Context, since, until time.Time) notify.Message
 	return summarize(runs, since, until)
 }
 
-var outcomes = map[string]string{run.RolledBack: "rolled back", run.Abandoned: "not started", run.Failed: "rollback failed", run.Stopped: "stopped after a verified step"}
+var outcomes = map[string]string{run.RolledBack: "rolled back", run.Abandoned: "not started", run.Failed: "rollback failed", run.Stopped: "stopped after a verified step", run.Held: "waiting for a decision", run.Kept: "kept after a failed step"}
 
 func summarize(runs []run.View, since, until time.Time) notify.Message {
 	type move struct{ from, to string }

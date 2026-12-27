@@ -80,6 +80,16 @@ func API(deps Deps) http.Handler {
 		v, err := s.deps.Run(id)
 		reply(w, v, err)
 	})
+	for _, action := range []string{"rollback", "keep"} {
+		mux.HandleFunc("POST /runs/{id}/"+action, func(w http.ResponseWriter, r *http.Request) {
+			id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+			if err != nil {
+				reply(w, nil, fmt.Errorf("invalid run number %q", r.PathValue("id")))
+				return
+			}
+			reply(w, map[string]bool{"ok": true}, s.deps.Resolve(id, s.author, action))
+		})
+	}
 	mux.HandleFunc("GET /notify", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]any{"channels": s.channels(), "incidents": s.incidents()}, nil)
 	})

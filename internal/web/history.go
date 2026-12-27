@@ -295,7 +295,7 @@ func (h *History) count(entries []*Entry) {
 	var parts []string
 	for _, c := range []struct {
 		status, text string
-	}{{run.Done, "completed"}, {run.Running, "in progress"}, {run.RolledBack, "rolled back"}, {run.Stopped, "stopped after a verified step"}, {run.Failed, "failed"}, {run.Abandoned, "abandoned before anything changed"}} {
+	}{{run.Done, "completed"}, {run.Running, "in progress"}, {run.RolledBack, "rolled back"}, {run.Stopped, "stopped after a verified step"}, {run.Failed, "failed"}, {run.Abandoned, "abandoned before anything changed"}, {run.Held, "waiting for a decision"}, {run.Kept, "kept after a failed step"}} {
 		if n[c.status] > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n[c.status], c.text))
 		}

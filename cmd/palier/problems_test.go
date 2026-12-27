@@ -31,7 +31,7 @@ func TestProblems(t *testing.T) {
 		s.Advisories = []notes.Advisory{{ID: "GHSA-1", Severity: "critical", Summary: "bypass"}}
 	}
 	snap := web.Snapshot{At: time.Now(), Stacks: []*inventory.Stack{
-		up("rolled"), up("failed"), up("fixed"), up("blocked", critical), up("patched", critical),
+		up("rolled"), up("failed"), up("fixed"), up("blocked", critical), up("patched", critical), up("held"),
 		up("registry", func(s *inventory.Service) { s.DetectionError = "429" }),
 		up("private", func(s *inventory.Service) {
 			s.Image, s.DetectionError, s.RegistryRefused = "ghcr.io/a/private", "ghcr.io refuses", true
@@ -44,6 +44,7 @@ func TestProblems(t *testing.T) {
 		"rolled": {ID: 3, Status: run.RolledBack, Error: "step 1 failed\nlogs"},
 		"failed": {ID: 4, Status: run.Failed},
 		"fixed":  {ID: 5, Status: run.RolledBack},
+		"held":   {ID: 6, Status: run.Held, Error: "app is unhealthy"},
 	}
 	plans := map[string]*plan.Plan{"rolled": {Steps: step}, "failed": {Steps: step}, "blocked": {Steps: blocking}, "patched": {Steps: step}}
 	got := map[string]notify.Problem{}
@@ -55,9 +56,12 @@ func TestProblems(t *testing.T) {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	want := []string{"blocked:decision", "blocked:vulnerable", "failed:failed", "hub/hub:detection", "other/other:detection", "private/private:detection", "registry/registry:detection", "registry:ghcr.io", "rolled:rolled_back"}
+	want := []string{"blocked:decision", "blocked:vulnerable", "failed:failed", "held:held", "hub/hub:detection", "other/other:detection", "private/private:detection", "registry/registry:detection", "registry:ghcr.io", "rolled:rolled_back"}
 	if !slices.Equal(keys, want) {
 		t.Fatalf("problems %v, want %v", keys, want)
+	}
+	if p := got["held:held"]; p.Level != notify.Alert || p.Path != "/runs/6" || !strings.Contains(p.Action, "palier rollback 6") || !strings.Contains(p.Action, "palier keep 6") {
+		t.Errorf("held: %+v", p)
 	}
 	if p := got["rolled:rolled_back"]; p.Level != notify.Info || p.Detail != "step 1 failed\nlogs" || p.Path != "/runs/3" {
 		t.Errorf("rolled back: %+v", p)

@@ -18,6 +18,7 @@ All configuration goes through environment variables. The `/settings` page of th
 | `PALIER_MATURATION` | `72h` | Minimum age of a version before it is proposed. A version that fixes a vulnerability in the running version does not wait. The [`palier.maturation`](#paliermaturation) label overrides it for one service. |
 | `PALIER_STABLE_SECONDS` | `60` | Time a service must stay stable at each verification. |
 | `PALIER_AUTO` | `all` | `all`, `minor`, `patch` or `off`. See [automatic apply](usage.md#automatic-apply). The [`palier.auto`](#palierauto) label overrides it for one service. |
+| `PALIER_ON_FAILURE` | `rollback` | `rollback` or `hold`: what a run does when a step fails. See [`palier.on_failure`](#palieron_failure). The label overrides it for one service. |
 | `PALIER_WEBHOOK_URL` | empty | Address that receives events as JSON. See [the webhook](usage.md#the-webhook). |
 | `PALIER_WEBHOOK_SECRET` | empty | Signs each webhook with HMAC-SHA256 in `X-Palier-Signature`. |
 | `PALIER_NTFY_URL`, `PALIER_SLACK_URL`, `PALIER_DISCORD_URL`, `PALIER_TELEGRAM_URL` | empty | Notification channels. See [notification channels](#notification-channels). |
@@ -373,3 +374,18 @@ services:
 ```
 
 A mount that lies under one of these paths is not copied; a path inside a mount is left out of its copy. A rollback neither wipes nor restores these paths, so the files added there since the copy stay. Paths must be absolute; any other value is reported on the stack.
+
+### `palier.on_failure`
+
+What Palier does when a step of a run fails: `rollback` (the default) puts the whole stack back at its last verified step, `hold` leaves the stack as the failed step left it and waits for your decision. The [`PALIER_ON_FAILURE`](#variables) variable sets the default; this label overrides it for one service, and a run holds when at least one service it changes asks for it. Another value is reported on the stack and the default applies.
+
+```yaml
+services:
+  app:
+    labels:
+      palier.on_failure: hold
+```
+
+A held run keeps its volume copies and blocks every apply on its stack, automatic or not, until you decide: **Roll back** or **Keep** on the run page, or `palier rollback <run>` / `palier keep <run>`. Rolling back restores the last verified step as usual. Keeping leaves the stack as the failed step left it, even unhealthy, and deletes the volume copies, so you can read the logs of the failed version and correct it before applying again. There is no timeout: the run waits, and Palier also holds instead of rolling back when it restarts in the middle of such a run. After a kept run, the automatic apply tries again as after a rolled back one.
+
+A failure while the volumes are being copied, before anything has changed, still rolls back: there is nothing to decide.

@@ -40,6 +40,8 @@ Usage:
                                            apply the plan and follow the run
   palier runs [stack]                      last runs
   palier log <run> [-f]                    log of a run, -f to follow it
+  palier rollback <run>                    roll a held run back to its last verified step
+  palier keep <run>                        keep the state a held run left, and drop its volume copies
   palier ignore <stack> <service> <version>
                                            never propose this version again
   palier via <stack> <service> <version>
@@ -140,6 +142,10 @@ func (c *cli) run(cmd string, args []string) error {
 		return c.show(args[0])
 	case cmd == "runs" && len(args) <= 1:
 		return c.runs(strings.Join(args, ""))
+	case cmd == "rollback" && len(args) == 1:
+		return c.resolve(args[0], "rollback")
+	case cmd == "keep" && len(args) == 1:
+		return c.resolve(args[0], "keep")
 	case cmd == "ignore" && len(args) == 3:
 		return c.decide(args[0], "ignore", url.Values{"service": {args[1]}, "version": {args[2]}},
 			fmt.Sprintf("%s %s of %s will not be proposed again.", args[1], args[2], args[0]))
@@ -601,6 +607,10 @@ func resultLabel(status string) string {
 		return "completed"
 	case run.RolledBack:
 		return "rolled back"
+	case run.Held:
+		return "waiting for decision"
+	case run.Kept:
+		return "kept"
 	}
 	return status
 }
@@ -622,6 +632,27 @@ func (c *cli) decide(stack, kind string, form url.Values, done string) error {
 		return c.printJSON(ok)
 	}
 	c.line(done)
+	return nil
+}
+
+// resolve decides a held run: roll it back to its last verified step, or keep the state the failed step left.
+func (c *cli) resolve(id, action string) error {
+	var n int64
+	if _, err := fmt.Sscan(id, &n); err != nil {
+		return fmt.Errorf("invalid run number %q", id)
+	}
+	var ok map[string]bool
+	if err := c.call(http.MethodPost, fmt.Sprintf("/runs/%d/%s", n, action), url.Values{}, &ok); err != nil {
+		return err
+	}
+	if c.json {
+		return c.printJSON(ok)
+	}
+	if action == "rollback" {
+		c.line(fmt.Sprintf("Run %d rolled back: the stack is back at its last verified step.", n))
+	} else {
+		c.line(fmt.Sprintf("Run %d kept: the stack stays as the failed step left it. Read its log with: palier log %d", n, n))
+	}
 	return nil
 }
 
