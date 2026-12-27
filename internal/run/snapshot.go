@@ -140,13 +140,14 @@ func under(path string, roots []string) bool {
 	return slices.ContainsFunc(roots, func(r string) bool { return path == r || strings.HasPrefix(path, r+"/") })
 }
 
-// dataMounts returns the copies to make of the mounts of s, without host system paths, logs and the bulk data of its catalog card,
-// and the destinations left out because they hold only bulk data.
+// dataMounts returns the copies to make of the mounts of s, without host system paths, logs and the bulk data of its catalog card
+// and palier.bulk label, and the destinations left out because they hold only bulk data.
 func dataMounts(s *inventory.Service) (copies []Snapshot, bulk []string) {
 	var paths []string
 	if card := catalog.For(s.Image); card != nil {
-		paths = card.Bulk
+		paths = append(paths, card.Bulk...)
 	}
+	paths = append(paths, s.Bulk...)
 	for _, m := range s.Mounts {
 		if m.Type == "bind" && (m.Source == "/" || under(m.Source, hostSystemPaths)) || under(m.Destination, logPaths) {
 			continue

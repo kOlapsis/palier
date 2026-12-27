@@ -116,7 +116,7 @@ An SFTP server, whose password rclone wants in its own obscured form (`docker ru
 Each backup goes to `<PALIER_BACKUP_TO>/<stack>/<service>/<date>/`, or under the [`palier.backup.to`](#palierbackupto) of the service, the date in UTC such as `20261109T202416Z`:
 
 - `dump.sql`, the logical export of the database: `pg_dumpall` for PostgreSQL, `mysqldump` or `mariadb-dump` of every database but the system ones for MySQL and MariaDB. It restores with `psql -U postgres -d postgres < dump.sql` or `mariadb -uroot < dump.sql` on the same major version.
-- `volumes.tar`, an archive of the volumes and host directories the service mounts read-write, each under its path in the container (`var/lib/postgresql/data/…`). Host system paths, logs and the bulk data of a catalog card are left out, as for the [restore point](how-it-works.md#5-execution).
+- `volumes.tar`, an archive of the volumes and host directories the service mounts read-write, each under its path in the container (`var/lib/postgresql/data/…`). Host system paths, logs and the bulk data of a catalog card or a [`palier.bulk`](#palierbulk) label are left out, as for the [restore point](how-it-works.md#5-execution).
 - next to each file, its `.sha256`, in the format of `sha256sum -c`.
 
 The data goes from the container to rclone in a stream, through the memory of Palier: neither the export nor the archive is written to the disk of the machine. To encrypt or compress them, define the remote as a rclone [`crypt`](https://rclone.org/crypt/) or [`compress`](https://rclone.org/compress/) remote over the real one. On S3, rclone sends a stream in parts of 5 MiB by default, which limits one file to about 48 GiB; raise `RCLONE_S3_CHUNK_SIZE` for more.
@@ -360,3 +360,16 @@ services:
 ```
 
 The sidecar keeps the version of its application without any label: see [one release, several images](how-it-works.md#one-release-several-images).
+
+### `palier.bulk`
+
+Container paths, separated by commas, that hold bulk data an upgrade does not rewrite, which Palier must never copy, wipe or restore: a download folder, a game library, a music collection shared with other apps. It does what `bulk` does in a catalog card, for any application, with or without one, and adds to the paths of its card. The rest of the data of the service is copied and restored as usual.
+
+```yaml
+services:
+  app:
+    labels:
+      palier.bulk: /downloads,/data/library
+```
+
+A mount that lies under one of these paths is not copied; a path inside a mount is left out of its copy. A rollback neither wipes nor restores these paths, so the files added there since the copy stay. Paths must be absolute; any other value is reported on the stack.

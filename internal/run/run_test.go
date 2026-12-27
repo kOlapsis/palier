@@ -116,6 +116,14 @@ func TestDataMounts(t *testing.T) {
 	if len(copies) != 2 || copies[0].Exclude != nil || !slices.Contains(copies[1].Exclude, "git-data") || !slices.Contains(copies[1].Exclude, "gitlab-rails/shared/artifacts") || !slices.Equal(bulk, []string{"/var/opt/gitlab/git-data"}) {
 		t.Errorf("gitlab dataMounts = %+v %v", copies, bulk)
 	}
+	labeled := &inventory.Service{Bulk: []string{"/downloads", "/data/library"}, Mounts: []inventory.Mount{
+		{Type: "bind", Source: "/srv/downloads", Destination: "/downloads"},
+		{Type: "bind", Source: "/srv/appdata", Destination: "/data"},
+	}}
+	copies, bulk = dataMounts(labeled)
+	if len(copies) != 1 || copies[0].Mount.Destination != "/data" || !slices.Equal(copies[0].Exclude, []string{"library"}) || !slices.Equal(bulk, []string{"/downloads"}) {
+		t.Errorf("palier.bulk dataMounts = %+v %v", copies, bulk)
+	}
 }
 
 func TestAncestors(t *testing.T) {

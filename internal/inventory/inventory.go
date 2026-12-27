@@ -85,6 +85,7 @@ type Service struct {
 	BackupHook      string           `json:"backup_hook,omitempty"`
 	Backup          string           `json:"backup,omitempty"`
 	BackupTo        string           `json:"backup_to,omitempty"`
+	Bulk            []string         `json:"bulk,omitempty"`
 	Auto            string           `json:"auto,omitempty"`
 	Maturation      string           `json:"maturation,omitempty"`
 	Notes           []notes.Note     `json:"notes,omitempty"`
@@ -206,6 +207,11 @@ func Scan(ctx context.Context, dc *docker.Client) ([]*Stack, error) {
 				if d, err := time.ParseDuration(s.Maturation); s.Maturation != "" && (err != nil || d < 0) {
 					st.Errors = append(st.Errors, fmt.Sprintf("label palier.maturation of %s: %q, expected a duration such as 24h, or 0s to propose at once; PALIER_MATURATION applies", s.Name, s.Maturation))
 				}
+				for _, b := range s.Bulk {
+					if !strings.HasPrefix(b, "/") {
+						st.Errors = append(st.Errors, fmt.Sprintf("label palier.bulk of %s: %q, expected absolute container paths separated by commas", s.Name, b))
+					}
+				}
 			}
 		}
 		assignRoles(st)
@@ -256,6 +262,11 @@ func inspect(ctx context.Context, dc *docker.Client, c docker.Container) (*Servi
 	svc.BackupHook = c.Labels["palier.hook.backup"]
 	svc.Backup = c.Labels["palier.backup"]
 	svc.BackupTo = strings.TrimSpace(c.Labels["palier.backup.to"])
+	for _, b := range strings.Split(c.Labels["palier.bulk"], ",") {
+		if b = strings.TrimSpace(b); b != "" {
+			svc.Bulk = append(svc.Bulk, b)
+		}
+	}
 	svc.Auto = strings.TrimSpace(c.Labels["palier.auto"])
 	svc.Maturation = strings.TrimSpace(c.Labels["palier.maturation"])
 	svc.roleLabel = strings.TrimSpace(c.Labels["palier.role"])
