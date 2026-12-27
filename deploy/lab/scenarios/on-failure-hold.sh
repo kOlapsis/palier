@@ -85,6 +85,7 @@ cp /tmp/whoami-compose.orig compose.yaml
 rm -rf data
 docker compose up -d
 docker rmi -f "docker.io/traefik/whoami:$target" >/dev/null 2>&1 || true
-$PALIER exec -T palier palier postpone whoami 2020-01-01
+# postponed() keeps the latest date: drop the decisions instead of postponing to the past.
+sql "DELETE FROM decisions WHERE kind = 'postpone' AND stack = 'whoami'"
 rescan whoami
 echo "whoami back to: $(whoami_image)"
