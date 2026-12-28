@@ -308,3 +308,47 @@ func TestLoadHeld(t *testing.T) {
 		t.Errorf("loadHeld = %+v", d)
 	}
 }
+
+func TestCheckpointImages(t *testing.T) {
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cp := func(imageID string) string {
+		return fmt.Sprintf(`{"services":[{"name":"app","image":"docker.io/library/busybox","tag":"1.36.0","image_id":%q}]}`, imageID)
+	}
+	for _, r := range []struct {
+		id         int64
+		status     string
+		checkpoint string
+	}{
+		{1, Held, cp("sha256:old")},
+		{2, Running, cp("sha256:busy")},
+		{3, Done, cp("sha256:done")},
+		{4, Failed, cp("sha256:failed")},
+		{5, Running, ""},
+		{6, Held, "not json"},
+	} {
+		if _, err := db.Exec(`INSERT INTO runs (id, stack, status, dry_run, author, plan, checkpoint, started) VALUES (?, 's', ?, 0, 'auto', '{}', ?, ?)`,
+			r.id, r.status, r.checkpoint, now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := &Engine{DB: db}
+	got, err := e.checkpointImages(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	if want := []string{"sha256:busy", "sha256:old"}; !slices.Equal(got, want) {
+		t.Errorf("checkpointImages = %v, want %v", got, want)
+	}
+	got, err = e.checkpointImages(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"sha256:busy"}; !slices.Equal(got, want) {
+		t.Errorf("checkpointImages without the run itself = %v, want %v", got, want)
+	}
+}

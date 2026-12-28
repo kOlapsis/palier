@@ -229,7 +229,7 @@ func (e *Engine) Execute(ctx context.Context, id int64, st *inventory.Stack, p *
 				return
 			}
 			pulled := e.imageIDs(context.WithoutCancel(ctx), targets(step))
-			if e.rollback(context.WithoutCancel(ctx), id, cp, err) {
+			if e.rollback(context.WithoutCancel(ctx), id, cp, err) == nil {
 				e.dropImages(context.WithoutCancel(ctx), id, append(replaced, pulled...))
 			}
 			return
@@ -296,17 +296,56 @@ func (e *Engine) imageIDs(ctx context.Context, refs []string) []string {
 	return ids
 }
 
-// dropImages removes the images a run replaced or pulled in vain; Docker keeps those a container still uses.
+// dropImages removes the images a run replaced or pulled in vain; Docker keeps those a container still uses, and Palier
+// keeps those the checkpoint of another run still running or waiting for a decision refers to: its rollback retags them.
 func (e *Engine) dropImages(ctx context.Context, id int64, images []string) {
-	removed := 0
+	kept, err := e.checkpointImages(ctx, id)
+	if err != nil {
+		e.event(id, "images not removed: cannot read the checkpoints of the other runs: %v", err)
+		return
+	}
+	removed, spared := 0, 0
 	for i, image := range images {
-		if image != "" && !slices.Contains(images[:i], image) && e.Docker.Delete(ctx, "/images/"+image) == nil {
+		if image == "" || slices.Contains(images[:i], image) {
+			continue
+		}
+		if slices.Contains(kept, image) {
+			spared++
+			continue
+		}
+		if e.Docker.Delete(ctx, "/images/"+image) == nil {
 			removed++
 		}
 	}
 	if removed > 0 {
 		e.event(id, "images no longer used removed: %d", removed)
 	}
+	if spared > 0 {
+		e.event(id, "images still needed by a running or held run kept: %d", spared)
+	}
+}
+
+// checkpointImages returns the image IDs the checkpoints of the runs still running or waiting for a decision refer to,
+// except those of run except: a rollback retags them, so no other run may delete them.
+func (e *Engine) checkpointImages(ctx context.Context, except int64) ([]string, error) {
+	rows, err := e.DB.QueryContext(ctx, `SELECT checkpoint FROM runs WHERE status IN (?, ?) AND id != ?`, Running, Held, except)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var body string
+		if rows.Scan(&body) != nil {
+			continue
+		}
+		var cp Checkpoint
+		if json.Unmarshal([]byte(body), &cp) != nil {
+			continue
+		}
+		ids = append(ids, images(&cp)...)
+	}
+	return ids, rows.Err()
 }
 
 // advance replaces prev by a checkpoint of the stack as the first done steps left it, with fresh copies of the volumes rest changes.
@@ -845,8 +884,8 @@ func (e *Engine) hold(id int64, cause error) {
 	e.finish(id, Held, cause)
 }
 
-// rollback puts the stack back at cp and reports whether it could.
-func (e *Engine) rollback(ctx context.Context, id int64, cp *Checkpoint, cause error) bool {
+// rollback puts the stack back at cp and returns nil when it is back and verified, the cause of the failure otherwise.
+func (e *Engine) rollback(ctx context.Context, id int64, cp *Checkpoint, cause error) error {
 	if cp.Step > 0 {
 		e.event(id, "rolling back the whole stack to the last verified step, after step %d", cp.Step)
 		cause = fmt.Errorf("%v; the stack stays at the last verified step, after step %d", cause, cp.Step)
@@ -859,12 +898,13 @@ func (e *Engine) rollback(ctx context.Context, id int64, cp *Checkpoint, cause e
 	}
 	if err != nil {
 		e.event(id, "rollback failed: %v", err)
-		e.finish(id, Failed, fmt.Errorf("%v; rollback: %w", cause, err))
-		return false
+		cause = fmt.Errorf("%v; rollback: %w", cause, err)
+		e.finish(id, Failed, cause)
+		return cause
 	}
 	e.dropSnapshots(ctx, id, cp)
 	e.finish(id, RolledBack, cause)
-	return true
+	return nil
 }
 
 func (e *Engine) restore(ctx context.Context, id int64, cp *Checkpoint) error {
@@ -942,9 +982,10 @@ func (e *Engine) RollbackRun(ctx context.Context, id int64, author string) error
 		return err
 	}
 	e.event(id, "rollback decided by %s", author)
-	if e.rollback(ctx, id, &d.cp, d.cause) {
-		e.dropImages(ctx, id, append(images(&d.cp), e.planImages(ctx, d.plan)...))
+	if err := e.rollback(ctx, id, &d.cp, d.cause); err != nil {
+		return err
 	}
+	e.dropImages(ctx, id, append(images(&d.cp), e.planImages(ctx, d.plan)...))
 	return nil
 }
 
