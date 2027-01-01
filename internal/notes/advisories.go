@@ -114,13 +114,68 @@ func (c *Client) Advisories(ctx context.Context, repo string) ([]Advisory, error
 }
 
 var (
-	constraint = regexp.MustCompile(`(>=|<=|>|<|=)?\s*v?(\d+(?:\.\d+)*)`)
+	constraint = regexp.MustCompile(`(>=|<=|>|<|=)?\s*([^\s,]+)`)
 	separator  = regexp.MustCompile(`,|&&|\|\|`)
 )
 
-// Affects reports whether v falls in one of the affected ranges of a and is not at or above a patched version of its major.
-func (a Advisory) Affects(v version.V) bool {
+// rangeChannel returns the release channel named by the version bounds of a range, or "" if none.
+func rangeChannel(rng string) string {
+	for _, part := range separator.Split(rng, -1) {
+		m := constraint.FindStringSubmatch(strings.TrimSpace(part))
+		if m == nil {
+			continue
+		}
+		bound, parsed := version.Parse(m[2])
+		if !parsed {
+			continue
+		}
+		if c := bound.Channel(); c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
+// channelFiltered returns the indices of ranges that match v's channel.
+// When no range names v's channel, all indices are returned: better report than stay silent on a security advisory.
+func (a Advisory) channelFiltered(v version.V, vChan string) []int {
+	all := make([]int, len(a.Affected))
+	for i := range all {
+		all[i] = i
+	}
+	if vChan == "" {
+		return all
+	}
+	hasOwn := false
+	for _, rng := range a.Affected {
+		if rangeChannel(rng) == vChan {
+			hasOwn = true
+			break
+		}
+	}
+	if !hasOwn {
+		return all
+	}
+	var idx []int
 	for i, rng := range a.Affected {
+		rc := rangeChannel(rng)
+		if rc == "" || rc == vChan {
+			idx = append(idx, i)
+		}
+	}
+	return idx
+}
+
+// Affects reports whether v falls in one of the affected ranges of a and is not at or above a patched version of its major.
+// Ranges written for another release channel than v are skipped when a range names v's channel.
+// An optional channel overrides the one read from v's tag.
+func (a Advisory) Affects(v version.V, channel ...string) bool {
+	vChan := v.Channel()
+	if len(channel) > 0 && channel[0] != "" {
+		vChan = channel[0]
+	}
+	for _, i := range a.channelFiltered(v, vChan) {
+		rng := a.Affected[i]
 		if !inRange(rng, v) {
 			continue
 		}
@@ -137,15 +192,26 @@ func (a Advisory) Affects(v version.V) bool {
 }
 
 // FixedFrom returns the lowest patched version above v among the advisories that affect v.
-func FixedFrom(list []Advisory, v version.V) (version.V, bool) {
+// Patched versions from another release channel than v are ignored.
+func FixedFrom(list []Advisory, v version.V, channel ...string) (version.V, bool) {
+	vChan := v.Channel()
+	if len(channel) > 0 && channel[0] != "" {
+		vChan = channel[0]
+	}
 	var best version.V
 	found := false
 	for _, a := range list {
-		if !a.Affects(v) {
+		if !a.Affects(v, vChan) {
 			continue
 		}
-		for _, p := range a.Patched {
-			for _, f := range splitVersions(p) {
+		for _, i := range a.channelFiltered(v, vChan) {
+			if i >= len(a.Patched) {
+				continue
+			}
+			for _, f := range splitVersions(a.Patched[i]) {
+				if fc := f.Channel(); vChan != "" && fc != "" && fc != vChan {
+					continue
+				}
 				if Less(v, f) && (!found || Less(f, best)) {
 					best, found = f, true
 				}
