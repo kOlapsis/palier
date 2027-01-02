@@ -89,6 +89,7 @@ type Service struct {
 	OnFailure       string           `json:"on_failure,omitempty"`
 	Auto            string           `json:"auto,omitempty"`
 	Maturation      string           `json:"maturation,omitempty"`
+	Channel         string           `json:"channel,omitempty"`
 	Notes           []notes.Note     `json:"notes,omitempty"`
 	Advisories      []notes.Advisory `json:"advisories,omitempty"`
 	NotesError      string           `json:"notes_error,omitempty"`
@@ -280,6 +281,7 @@ func inspect(ctx context.Context, dc *docker.Client, c docker.Container) (*Servi
 	svc.OnFailure = strings.TrimSpace(c.Labels["palier.on_failure"])
 	svc.Auto = strings.TrimSpace(c.Labels["palier.auto"])
 	svc.Maturation = strings.TrimSpace(c.Labels["palier.maturation"])
+	svc.Channel = strings.TrimSpace(c.Labels["palier.channel"])
 	svc.roleLabel = strings.TrimSpace(c.Labels["palier.role"])
 	svc.ImageID = c.ImageID
 	for _, m := range d.Mounts {
@@ -617,13 +619,13 @@ func detect(ctx context.Context, s *Service, reg *registry.Client, nc *notes.Cli
 			s.NotesError = err.Error()
 		}
 		for _, a := range list {
-			if a.Affects(s.current) {
+			if a.Affects(s.current, s.Channel) {
 				s.Advisories = append(s.Advisories, a)
 				s.Notes = append(s.Notes, notes.Note{URL: a.URL, Published: a.Published, Body: a.Body})
 			}
 		}
 	}
-	fixed, urgent := notes.FixedFrom(s.Advisories, s.current)
+	fixed, urgent := notes.FixedFrom(s.Advisories, s.current, s.Channel)
 	if repo != "" && len(newer) > 0 {
 		releases, err := nc.Releases(ctx, repo, s.current)
 		if err != nil {

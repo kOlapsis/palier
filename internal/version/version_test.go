@@ -108,3 +108,31 @@ func TestDated(t *testing.T) {
 		}
 	}
 }
+
+func TestChannel(t *testing.T) {
+	for tag, want := range map[string]string{
+		"2.1.1":          "",
+		"v2.1.1":         "",
+		"2.1.1-stable":   "stable",
+		"stable-2.1.1":   "stable",
+		"2.1.1-beta":     "beta",
+		"beta-2.1.1":     "beta",
+		"2.1.1-rc1":      "rc1",
+		"2.1.1-alpha":    "alpha",
+		"pg14-v0.2.0":    "",
+		"0.8.0-pg16":     "",
+		"16.4-bookworm":  "bookworm",
+		"1.2.3-alpine":   "alpine",
+		"16.1.6-ce.0":    "ce.0",
+		"stable-11248-2": "stable",
+	} {
+		v, ok := Parse(tag)
+		if !ok {
+			t.Errorf("Parse(%q) failed", tag)
+			continue
+		}
+		if got := v.Channel(); got != want {
+			t.Errorf("Channel(%q) = %q, want %q", tag, got, want)
+		}
+	}
+}

@@ -103,6 +103,31 @@ func (v V) Less(w V) bool {
 	return less(v.Nums, w.Nums)
 }
 
+// Channel returns the release channel identifier: prefix and suffix with engine numbers
+// and "v" markers removed. Empty for the default channel.
+func (v V) Channel() string {
+	p, s := v.Prefix, v.Suffix
+	if len(v.Engine) > 0 {
+		p = engineNumber.ReplaceAllString(p, "")
+		s = engineNumber.ReplaceAllString(s, "")
+	}
+	p = strings.Trim(p, "-_.")
+	s = strings.Trim(s, "-_.")
+	p = strings.TrimPrefix(p, "v")
+	p = strings.TrimSuffix(p, "v")
+	p = strings.Trim(p, "-_.")
+	switch {
+	case p == "" && s == "":
+		return ""
+	case p == "":
+		return s
+	case s == "":
+		return p
+	default:
+		return p + "/" + s
+	}
+}
+
 // Dated reports whether the tag is a build date such as "20230811" rather than a release number.
 func (v V) Dated() bool {
 	return len(v.Nums) == 1 && v.Nums[0] >= 19700101 && v.Nums[0] <= 29991231
